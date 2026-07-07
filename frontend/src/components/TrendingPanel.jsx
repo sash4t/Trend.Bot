@@ -11,13 +11,14 @@ export default function TrendingPanel({ scannedPairs, onAdded }) {
     try {
       const { data } = await api.get("/hl/trending?network=mainnet&top=15");
       setRows(data.trending || []);
-    } catch { /* ignore */ }
+    } catch (err) { console.error("trending fetch failed", err); }
     setLoading(false);
   };
   useEffect(() => {
     load();
     const id = setInterval(load, 30000);
     return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- one-shot mount + interval; `load` is a closed-over local
   }, []);
 
   const add = async (sym) => {

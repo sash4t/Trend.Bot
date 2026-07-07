@@ -1,0 +1,30 @@
+{
+  "summary": "Regression check after surgical fixes (4 empty catch->console.error/warn, 3 useEffect ESLint-disable justifications). All backend endpoints and core frontend flows pass. No regressions observed. The added console.error/warn do NOT fire on happy-path polling (verified 6s+ of Dashboard polling with zero console errors/warnings).",
+  "tested_scope": ["backend", "frontend", "auth", "integration"],
+  "passed": [
+    "GET /api/health -> ok:true, pulse_seconds:5",
+    "GET /api/auth/me with Bearer trendbot_test_session_abcd1234 -> email trendbot-test@example.com",
+    "GET /api/bot/config -> mode=paper, allocated_usdc=1000 initially, scanned_pairs=[HYPE,PURR,PENGU,FARTCOIN,POPCAT]",
+    "GET /api/bot/presets -> 3 presets (conservative, moderate, aggressive)",
+    "POST /api/bot/preset {aggressive} -> applied; config shows max_position_pct=20, trailing_stop_pct=4",
+    "POST /api/bot/topup {100} -> allocated_usdc 1000 -> 1100; POST {-1} -> 400 'Amount must be > 0'",
+    "GET /api/hl/trending -> non-empty list with symbol/price/change_24h_pct/volume_24h_usdc",
+    "GET /api/hl/pairs (auth) -> 291 USDC-spot base symbols (>200)",
+    "POST /api/bot/start -> running:true; after 8s POST /api/bot/kill-switch -> {closed:5}; config shows running:false",
+    "Dashboard /dashboard: all 11 data-testids render (kill-switch-btn, mode-toggle, holdings-panel, pnl-card, equity-chart, strategy-signals, alerts-panel, trade-log, trending-panel, topup-widget, topup-submit-btn)",
+    "Dashboard 5s polling: ZERO console errors/warnings during 6+s observation window (surgical console.error/warn additions do not fire on happy path)",
+    "Configuration /configuration: 3 preset-*-btn present; clicking preset-aggressive-btn shows toast 'Aggressive preset applied'",
+    "Backtest /backtest: metric cards render Trades, Final Equity, Max Drawdown, Max Losing Streak"
+  ],
+  "failed": [
+    {"area": "frontend/onboarding", "issue": "/onboarding rendered the 'Connect Hyperliquid' view (user already onboarded, USDC 1100 shown), so '200+ pairs' hint text and empty-form error-toast could not be verified in this run. Not a regression; state-dependent routing.", "evidence": "Screenshot: /onboarding shows Connect Hyperliquid form with Main Wallet, Agent Private Key, Network=Mainnet, USDC=1100.", "priority": "LOW"},
+    {"area": "frontend/backtest console", "issue": "Pre-existing React hydration warning: '<span> cannot be a child of <option>' — traced to emergent-tooling data-ve-dynamic instrumentation on <option> elements in Backtest.jsx select. NOT related to the surgical fixes under review.", "evidence": "Console error mentions x-source-type='static-imported' <span data-ve-dynamic='true'> injected inside <option>.", "priority": "LOW"}
+  ],
+  "action_items": [
+    "(Optional/LOW) To retest onboarding empty-form flow, clear onboarded flag or use a fresh user session so /onboarding shows the initial multi-field form.",
+    "(Optional/LOW) The Backtest <option> hydration warning is a tooling artifact; safe to ignore for first-finish."
+  ],
+  "success_rate": {"backend": "100% (9/9)", "frontend": "92% (12/13 flows fully verified; onboarding partially verified due to routing state)"},
+  "retest_needed": false,
+  "full_testing_deferred": true
+}

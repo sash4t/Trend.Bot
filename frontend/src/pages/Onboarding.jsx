@@ -59,9 +59,9 @@ export default function Onboarding() {
       setStatus(c.data); setSummary(s.data); setAllocation(s.data.allocated_usdc);
       if (c.data.credentials?.main_address) setAddress(c.data.credentials.main_address);
       if (c.data.credentials?.network) setNetwork(c.data.credentials.network);
-    } catch {}
+    } catch (err) { console.error("onboarding load failed", err); }
   };
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only fetch */ }, []);
 
   const save = async () => {
     if (!address || !key) { toast.error("Provide main wallet address & agent private key"); return; }

@@ -29,7 +29,7 @@ export default function Dashboard() {
         api.get("/bot/config"),
       ]);
       setSummary(s.data); setEquity(e.data); setTrades(t.data); setSignals(sg.data); setAlerts(al.data); setCfg(c.data);
-    } catch { /* ignore */ }
+    } catch (err) { console.error("dashboard load failed", err); }
   }, []);
 
   useEffect(() => {

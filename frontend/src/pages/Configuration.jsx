@@ -72,7 +72,7 @@ export default function Configuration() {
     ]);
     setCfg(c.data); setSummary(s.data); setPresets(p.data);
   };
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only fetch */ }, []);
 
   if (!cfg) return null;
 

@@ -28,7 +28,7 @@ export const AuthProvider = ({ children }) => {
   }, [checkAuth]);
 
   const logout = useCallback(async () => {
-    try { await api.post("/auth/logout"); } catch { /* ignore */ }
+    try { await api.post("/auth/logout"); } catch (err) { console.warn("logout call failed", err); }
     localStorage.removeItem("session_token");
     setUser(null);
   }, []);
