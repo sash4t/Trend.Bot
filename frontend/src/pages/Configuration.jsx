@@ -1,0 +1,120 @@
+import React, { useEffect, useState } from "react";
+import Header from "@/components/Header";
+import api from "@/lib/apiClient";
+import { TEST_IDS } from "@/constants/testIds";
+import { toast } from "sonner";
+
+const Row = ({ label, hint, children }) => (
+  <div className="grid grid-cols-1 md:grid-cols-5 gap-3 items-center border-b border-[#27272A]/50 py-3">
+    <div className="md:col-span-2">
+      <div className="text-sm text-white">{label}</div>
+      {hint && <div className="text-xs text-zinc-500 mt-0.5">{hint}</div>}
+    </div>
+    <div className="md:col-span-3">{children}</div>
+  </div>
+);
+
+const NumInput = ({ value, onChange, step = 1, min, max, testId }) => (
+  <input data-testid={testId} type="number" value={value ?? ""} step={step} min={min} max={max}
+         onChange={(e) => onChange(e.target.value === "" ? null : Number(e.target.value))}
+         className="bg-[#0A0A0A] border border-[#27272A] focus:border-[#00F0FF] px-3 py-2 font-mono text-sm outline-none w-40" />
+);
+
+export default function Configuration() {
+  const [cfg, setCfg] = useState(null);
+  const [summary, setSummary] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = async () => {
+    const [c, s] = await Promise.all([api.get("/bot/config"), api.get("/dashboard/summary")]);
+    setCfg(c.data); setSummary(s.data);
+  };
+  useEffect(() => { load(); }, []);
+
+  if (!cfg) return null;
+
+  const set = (k, v) => setCfg((prev) => ({ ...prev, [k]: v }));
+
+  const save = async () => {
+    setBusy(true);
+    try {
+      const payload = { ...cfg };
+      delete payload.user_id; delete payload.updated_at; delete payload.running;
+      const { data } = await api.put("/bot/config", payload);
+      setCfg(data);
+      toast.success("Configuration saved");
+      load();
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Save failed");
+    } finally { setBusy(false); }
+  };
+
+  return (
+    <div className="min-h-screen bg-[#0A0A0A]">
+      <Header summary={summary} refresh={load} />
+      <main className="max-w-5xl mx-auto p-6 space-y-6">
+        <div>
+          <h1 className="font-heading text-3xl md:text-4xl">Configuration</h1>
+          <p className="text-zinc-500 text-sm mt-2">
+            Set your risk parameters. Changes to risk limits are blocked while positions are open — pause or use the kill switch first.
+          </p>
+        </div>
+
+        <div className="bg-[#121212] border border-[#27272A] p-6">
+          <div className="font-heading text-lg mb-2">Capital & Risk</div>
+          <Row label="Allocated USDC budget" hint="Total bot budget. Bot will never touch USDC outside this pool.">
+            <NumInput value={cfg.allocated_usdc} onChange={(v) => set("allocated_usdc", v)} min={10} />
+          </Row>
+          <Row label="Max position size (% of allocation)" hint="Per-trade sizing cap.">
+            <NumInput value={cfg.max_position_pct} onChange={(v) => set("max_position_pct", v)} min={1} max={100} />
+          </Row>
+          <Row label="Max concurrent positions" hint="Avoid over-diversifying into dust.">
+            <NumInput value={cfg.max_concurrent_positions} onChange={(v) => set("max_concurrent_positions", v)} min={1} max={10} />
+          </Row>
+          <Row label="Max deployed at once (%)" hint="Cap on total USDC deployed. Reserve is held as USDC.">
+            <NumInput value={cfg.max_deployed_pct} onChange={(v) => set("max_deployed_pct", v)} min={10} max={100} />
+          </Row>
+          <Row label="Stop-loss (%) — mandatory" hint="Applied to every entry. Cannot be disabled.">
+            <NumInput value={cfg.stop_loss_pct} onChange={(v) => set("stop_loss_pct", v)} step={0.1} min={0.5} max={50} />
+          </Row>
+          <Row label="Take-profit (%) — optional" hint="Leave empty to disable.">
+            <NumInput value={cfg.take_profit_pct} onChange={(v) => set("take_profit_pct", v)} step={0.1} min={0.5} max={200} />
+          </Row>
+          <Row label="Trailing stop (%) — optional" hint="Trails highest post-entry price.">
+            <NumInput value={cfg.trailing_stop_pct} onChange={(v) => set("trailing_stop_pct", v)} step={0.1} min={0.5} max={50} />
+          </Row>
+          <Row label="Time-based flat exit (hours)" hint="Close if flat/unprofitable this long.">
+            <NumInput value={cfg.time_exit_hours} onChange={(v) => set("time_exit_hours", v)} min={1} />
+          </Row>
+        </div>
+
+        <div className="bg-[#121212] border border-[#27272A] p-6">
+          <div className="font-heading text-lg mb-2">Strategy Signals</div>
+          <Row label="EMA fast period"><NumInput value={cfg.ema_fast} onChange={(v) => set("ema_fast", v)} min={3} max={100} /></Row>
+          <Row label="EMA slow period"><NumInput value={cfg.ema_slow} onChange={(v) => set("ema_slow", v)} min={5} max={300} /></Row>
+          <Row label="RSI period"><NumInput value={cfg.rsi_period} onChange={(v) => set("rsi_period", v)} min={3} max={100} /></Row>
+          <Row label="RSI momentum threshold"><NumInput value={cfg.rsi_threshold} onChange={(v) => set("rsi_threshold", v)} step={1} min={40} max={80} /></Row>
+          <Row label="ATR period"><NumInput value={cfg.atr_period} onChange={(v) => set("atr_period", v)} min={5} max={50} /></Row>
+          <Row label="ATR minimum (%) — volatility gate" hint="Skip flat/choppy markets.">
+            <NumInput value={cfg.atr_min} onChange={(v) => set("atr_min", v)} step={0.1} min={0} max={20} />
+          </Row>
+          <Row label="Scanned pairs (comma separated)" hint="Base symbols; USDC is quote.">
+            <input value={(cfg.scanned_pairs || []).join(",")}
+                   onChange={(e) => set("scanned_pairs", e.target.value.split(",").map((s) => s.trim().toUpperCase()).filter(Boolean))}
+                   className="w-full bg-[#0A0A0A] border border-[#27272A] focus:border-[#00F0FF] px-3 py-2 font-mono text-sm outline-none" />
+          </Row>
+        </div>
+
+        <div className="flex items-center gap-3">
+          <button data-testid={TEST_IDS.configSave} onClick={save} disabled={busy}
+                  className="bg-[#00F0FF] text-black font-medium px-6 py-2 hover:bg-[#00D0DD] uppercase tracking-widest text-xs">
+            {busy ? "Saving..." : "Save Configuration"}
+          </button>
+          <div className="text-xs text-zinc-500 font-mono">
+            Two independent signals + volatility gate required for every entry
+          </div>
+        </div>
+      </main>
+    </div>
+  );
+}

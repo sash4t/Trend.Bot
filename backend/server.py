@@ -1,89 +1,429 @@
-from fastapi import FastAPI, APIRouter
-from dotenv import load_dotenv
-from starlette.middleware.cors import CORSMiddleware
-from motor.motor_asyncio import AsyncIOMotorClient
+"""FastAPI server for the Hyperliquid trend-following trading bot."""
 import os
 import logging
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
-from pydantic import BaseModel, Field, ConfigDict
-from typing import List
-import uuid
-from datetime import datetime, timezone
+from typing import Optional, List
 
+import httpx
+from dotenv import load_dotenv
+from fastapi import FastAPI, APIRouter, HTTPException, Cookie, Header, Response, Depends, Request
+from starlette.middleware.cors import CORSMiddleware
+from motor.motor_asyncio import AsyncIOMotorClient
+from pydantic import BaseModel
 
 ROOT_DIR = Path(__file__).parent
-load_dotenv(ROOT_DIR / '.env')
+load_dotenv(ROOT_DIR / ".env")
 
-# MongoDB connection
-mongo_url = os.environ['MONGO_URL']
-client = AsyncIOMotorClient(mongo_url)
-db = client[os.environ['DB_NAME']]
+# import local modules after env loaded
+from models import (  # noqa: E402
+    User, UserSession, HLCredentials, HLCredentialsIn, BotConfig,
+    PaperState, utcnow, new_id
+)
+from security import encrypt  # noqa: E402
+from bot_engine import BotEngine, run_backtest  # noqa: E402
+from hyperliquid_service import validate_credentials, get_spot_balances  # noqa: E402
+import paper_market  # noqa: E402
 
-# Create the main app without a prefix
-app = FastAPI()
+MONGO_URL = os.environ["MONGO_URL"]
+DB_NAME = os.environ["DB_NAME"]
+client = AsyncIOMotorClient(MONGO_URL)
+db = client[DB_NAME]
 
-# Create a router with the /api prefix
-api_router = APIRouter(prefix="/api")
+engine = BotEngine(db)
+
+log = logging.getLogger("server")
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 
 
-# Define Models
-class StatusCheck(BaseModel):
-    model_config = ConfigDict(extra="ignore")  # Ignore MongoDB's _id field
-    
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    client_name: str
-    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    engine.start()
+    yield
+    await engine.stop()
+    client.close()
 
-class StatusCheckCreate(BaseModel):
-    client_name: str
 
-# Add your routes to the router instead of directly to app
-@api_router.get("/")
-async def root():
-    return {"message": "Hello World"}
+app = FastAPI(lifespan=lifespan)
+api = APIRouter(prefix="/api")
 
-@api_router.post("/status", response_model=StatusCheck)
-async def create_status_check(input: StatusCheckCreate):
-    status_dict = input.model_dump()
-    status_obj = StatusCheck(**status_dict)
-    
-    # Convert to dict and serialize datetime to ISO string for MongoDB
-    doc = status_obj.model_dump()
-    doc['timestamp'] = doc['timestamp'].isoformat()
-    
-    _ = await db.status_checks.insert_one(doc)
-    return status_obj
 
-@api_router.get("/status", response_model=List[StatusCheck])
-async def get_status_checks():
-    # Exclude MongoDB's _id field from the query results
-    status_checks = await db.status_checks.find({}, {"_id": 0}).to_list(1000)
-    
-    # Convert ISO string timestamps back to datetime objects
-    for check in status_checks:
-        if isinstance(check['timestamp'], str):
-            check['timestamp'] = datetime.fromisoformat(check['timestamp'])
-    
-    return status_checks
+# =============== AUTH ===============
+EMERGENT_SESSION_URL = "https://demobackend.emergentagent.com/auth/v1/env/oauth/session-data"
 
-# Include the router in the main app
-app.include_router(api_router)
 
+class SessionExchangeIn(BaseModel):
+    session_id: str
+
+
+async def get_current_user(
+    request: Request,
+    session_token: Optional[str] = Cookie(default=None),
+    authorization: Optional[str] = Header(default=None),
+) -> User:
+    token = session_token
+    if not token and authorization and authorization.lower().startswith("bearer "):
+        token = authorization.split(" ", 1)[1].strip()
+    if not token:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    sess = await db.user_sessions.find_one({"session_token": token}, {"_id": 0})
+    if not sess:
+        raise HTTPException(status_code=401, detail="Invalid session")
+    exp = sess["expires_at"]
+    if isinstance(exp, str):
+        exp = datetime.fromisoformat(exp)
+    if exp.tzinfo is None:
+        exp = exp.replace(tzinfo=timezone.utc)
+    if exp < datetime.now(timezone.utc):
+        raise HTTPException(status_code=401, detail="Session expired")
+    user_doc = await db.users.find_one({"user_id": sess["user_id"]}, {"_id": 0})
+    if not user_doc:
+        raise HTTPException(status_code=401, detail="User not found")
+    return User(**user_doc)
+
+
+@api.post("/auth/session")
+async def exchange_session(body: SessionExchangeIn, response: Response):
+    async with httpx.AsyncClient(timeout=15) as http:
+        r = await http.get(EMERGENT_SESSION_URL, headers={"X-Session-ID": body.session_id})
+    if r.status_code != 200:
+        raise HTTPException(status_code=401, detail="Session exchange failed")
+    data = r.json()
+    email = data["email"]
+    existing = await db.users.find_one({"email": email}, {"_id": 0})
+    if existing:
+        user_id = existing["user_id"]
+        await db.users.update_one(
+            {"user_id": user_id},
+            {"$set": {"name": data.get("name", existing.get("name", "")),
+                       "picture": data.get("picture", "")}}
+        )
+    else:
+        user_id = f"user_{new_id()}"
+        u = User(user_id=user_id, email=email, name=data.get("name", ""), picture=data.get("picture", ""))
+        doc = u.model_dump()
+        doc["created_at"] = doc["created_at"].isoformat()
+        await db.users.insert_one(doc)
+    session_token = data["session_token"]
+    expires = utcnow() + timedelta(days=7)
+    await db.user_sessions.insert_one({
+        "user_id": user_id,
+        "session_token": session_token,
+        "expires_at": expires.isoformat(),
+        "created_at": utcnow().isoformat(),
+    })
+    response.set_cookie(
+        key="session_token", value=session_token, httponly=True,
+        secure=True, samesite="none", path="/", max_age=7 * 24 * 3600,
+    )
+    user_doc = await db.users.find_one({"user_id": user_id}, {"_id": 0})
+    return {"user": user_doc, "session_token": session_token}
+
+
+@api.get("/auth/me")
+async def me(user: User = Depends(get_current_user)):
+    return user.model_dump()
+
+
+@api.post("/auth/logout")
+async def logout(response: Response, session_token: Optional[str] = Cookie(default=None)):
+    if session_token:
+        await db.user_sessions.delete_one({"session_token": session_token})
+    response.delete_cookie("session_token", path="/")
+    return {"ok": True}
+
+
+# =============== HL CREDENTIALS ===============
+@api.get("/hl/credentials")
+async def get_credentials(user: User = Depends(get_current_user)):
+    doc = await db.hl_credentials.find_one({"user_id": user.user_id}, {"_id": 0, "encrypted_agent_key": 0})
+    return {"connected": bool(doc), "credentials": doc}
+
+
+@api.post("/hl/credentials")
+async def save_credentials(body: HLCredentialsIn, user: User = Depends(get_current_user)):
+    check = validate_credentials(body.main_address, body.agent_private_key, body.network)
+    if not check["ok"]:
+        raise HTTPException(status_code=400, detail=f"Invalid credentials: {check['error']}")
+    enc = encrypt(body.agent_private_key)
+    creds = HLCredentials(
+        user_id=user.user_id, main_address=body.main_address,
+        encrypted_agent_key=enc, network=body.network,
+    )
+    doc = creds.model_dump()
+    doc["created_at"] = doc["created_at"].isoformat()
+    await db.hl_credentials.replace_one({"user_id": user.user_id}, doc, upsert=True)
+    return {"ok": True, "agent_address": check["agent_address"]}
+
+
+@api.delete("/hl/credentials")
+async def delete_credentials(user: User = Depends(get_current_user)):
+    await db.hl_credentials.delete_one({"user_id": user.user_id})
+    return {"ok": True}
+
+
+# =============== BOT CONFIG ===============
+class BotConfigIn(BaseModel):
+    allocated_usdc: Optional[float] = None
+    max_position_pct: Optional[float] = None
+    max_concurrent_positions: Optional[int] = None
+    stop_loss_pct: Optional[float] = None
+    take_profit_pct: Optional[float] = None
+    trailing_stop_pct: Optional[float] = None
+    max_deployed_pct: Optional[float] = None
+    ema_fast: Optional[int] = None
+    ema_slow: Optional[int] = None
+    rsi_period: Optional[int] = None
+    rsi_threshold: Optional[float] = None
+    atr_period: Optional[int] = None
+    atr_min: Optional[float] = None
+    time_exit_hours: Optional[int] = None
+    scanned_pairs: Optional[List[str]] = None
+    mode: Optional[str] = None
+
+
+async def _get_or_create_config(user_id: str) -> BotConfig:
+    doc = await db.bot_configs.find_one({"user_id": user_id}, {"_id": 0})
+    if doc:
+        return BotConfig(**doc)
+    cfg = BotConfig(user_id=user_id)
+    d = cfg.model_dump()
+    d["updated_at"] = d["updated_at"].isoformat()
+    await db.bot_configs.insert_one(d)
+    # ensure paper state
+    ps = PaperState(user_id=user_id, usdc_balance=cfg.allocated_usdc, initial_balance=cfg.allocated_usdc)
+    pd = ps.model_dump()
+    pd["updated_at"] = pd["updated_at"].isoformat()
+    await db.paper_states.replace_one({"user_id": user_id}, pd, upsert=True)
+    return cfg
+
+
+@api.get("/bot/config")
+async def get_config(user: User = Depends(get_current_user)):
+    cfg = await _get_or_create_config(user.user_id)
+    return cfg.model_dump()
+
+
+@api.put("/bot/config")
+async def update_config(body: BotConfigIn, user: User = Depends(get_current_user)):
+    # Require positions to be flat if changing risk while running
+    updates = {k: v for k, v in body.model_dump(exclude_none=True).items()}
+    current = await _get_or_create_config(user.user_id)
+    open_count = await db.positions.count_documents({"user_id": user.user_id, "status": "open"})
+    risky = {"stop_loss_pct", "take_profit_pct", "trailing_stop_pct", "max_position_pct",
+             "max_concurrent_positions", "max_deployed_pct", "allocated_usdc"}
+    if open_count > 0 and current.running and (set(updates.keys()) & risky):
+        raise HTTPException(status_code=409, detail="Close open positions or pause the bot before changing risk limits")
+    updates["updated_at"] = utcnow().isoformat()
+    await db.bot_configs.update_one({"user_id": user.user_id}, {"$set": updates})
+    # Sync paper allocation if changed
+    if "allocated_usdc" in updates:
+        ps = await db.paper_states.find_one({"user_id": user.user_id}, {"_id": 0})
+        if ps and open_count == 0:
+            await db.paper_states.update_one(
+                {"user_id": user.user_id},
+                {"$set": {"usdc_balance": updates["allocated_usdc"],
+                          "initial_balance": updates["allocated_usdc"],
+                          "updated_at": utcnow().isoformat()}}
+            )
+    cfg = await _get_or_create_config(user.user_id)
+    return cfg.model_dump()
+
+
+@api.post("/bot/start")
+async def start_bot(user: User = Depends(get_current_user)):
+    cfg = await _get_or_create_config(user.user_id)
+    if cfg.mode == "live":
+        creds = await db.hl_credentials.find_one({"user_id": user.user_id}, {"_id": 0})
+        if not creds:
+            raise HTTPException(status_code=400, detail="Add Hyperliquid credentials before starting live mode")
+    await db.bot_configs.update_one({"user_id": user.user_id}, {"$set": {"running": True, "updated_at": utcnow().isoformat()}})
+    await db.alerts.insert_one({
+        "id": new_id("alt_"), "user_id": user.user_id,
+        "level": "success", "message": f"Bot started in {cfg.mode} mode",
+        "timestamp": utcnow().isoformat(),
+    })
+    return {"running": True}
+
+
+@api.post("/bot/pause")
+async def pause_bot(user: User = Depends(get_current_user)):
+    await db.bot_configs.update_one({"user_id": user.user_id}, {"$set": {"running": False, "updated_at": utcnow().isoformat()}})
+    await db.alerts.insert_one({
+        "id": new_id("alt_"), "user_id": user.user_id,
+        "level": "warning", "message": "Bot paused",
+        "timestamp": utcnow().isoformat(),
+    })
+    return {"running": False}
+
+
+@api.post("/bot/kill-switch")
+async def kill_switch(user: User = Depends(get_current_user)):
+    """Sell all open positions to USDC & pause the bot."""
+    cfg = await _get_or_create_config(user.user_id)
+    open_docs = await db.positions.find({"user_id": user.user_id, "status": "open"}, {"_id": 0}).to_list(200)
+    from models import Position as PosModel
+    prices = paper_market.all_prices([p["symbol"] for p in open_docs] or ["BTC"])
+    closed = 0
+    for p in open_docs:
+        pos = PosModel(**p)
+        price = prices.get(pos.symbol, pos.entry_price)
+        proceeds = pos.qty * price
+        if cfg.mode == "paper":
+            await db.paper_states.update_one({"user_id": user.user_id}, {"$inc": {"usdc_balance": proceeds}})
+        else:
+            try:
+                from hyperliquid_service import place_spot_market
+                creds = await db.hl_credentials.find_one({"user_id": user.user_id}, {"_id": 0})
+                if creds:
+                    place_spot_market(
+                        creds["main_address"], creds["encrypted_agent_key"],
+                        creds.get("network", "mainnet"),
+                        f"{pos.symbol}/USDC", False, pos.qty
+                    )
+            except Exception as e:
+                log.warning("kill-switch live sell failed %s: %s", pos.symbol, e)
+        pnl = (price - pos.entry_price) * pos.qty
+        await db.positions.update_one(
+            {"id": pos.id},
+            {"$set": {"status": "closed", "exit_price": price,
+                      "exit_time": utcnow().isoformat(),
+                      "exit_reason": "KILL SWITCH", "realized_pnl_usdc": pnl}}
+        )
+        await db.trade_log.insert_one({
+            "id": new_id("trd_"), "user_id": user.user_id, "symbol": pos.symbol,
+            "side": "SELL", "qty": pos.qty, "price": price,
+            "usdc_value": pos.qty * price, "reason": "KILL SWITCH",
+            "mode": cfg.mode, "timestamp": utcnow().isoformat(),
+        })
+        closed += 1
+    await db.bot_configs.update_one({"user_id": user.user_id}, {"$set": {"running": False}})
+    await db.alerts.insert_one({
+        "id": new_id("alt_"), "user_id": user.user_id,
+        "level": "danger", "message": f"KILL SWITCH: closed {closed} position(s) & paused bot",
+        "timestamp": utcnow().isoformat(),
+    })
+    return {"closed": closed}
+
+
+# =============== DASHBOARD DATA ===============
+@api.get("/dashboard/summary")
+async def dashboard_summary(user: User = Depends(get_current_user)):
+    cfg = await _get_or_create_config(user.user_id)
+    open_docs = await db.positions.find({"user_id": user.user_id, "status": "open"}, {"_id": 0}).to_list(200)
+    prices = paper_market.all_prices(cfg.scanned_pairs)
+    holdings = []
+    deployed = 0.0
+    unrealized = 0.0
+    for p in open_docs:
+        price = prices.get(p["symbol"], p["entry_price"])
+        val = p["qty"] * price
+        pnl = (price - p["entry_price"]) * p["qty"]
+        deployed += val
+        unrealized += pnl
+        holdings.append({
+            "id": p["id"], "symbol": p["symbol"], "qty": p["qty"],
+            "entry_price": p["entry_price"], "current_price": price,
+            "usdc_value": val, "unrealized_pnl": pnl,
+            "stop_loss": p["stop_loss"], "take_profit": p.get("take_profit"),
+            "entry_reason": p.get("entry_reason", ""),
+        })
+    # realized pnl total
+    agg = await db.positions.aggregate([
+        {"$match": {"user_id": user.user_id, "status": "closed"}},
+        {"$group": {"_id": None, "total": {"$sum": "$realized_pnl_usdc"}}}
+    ]).to_list(1)
+    realized = agg[0]["total"] if agg else 0.0
+
+    if cfg.mode == "paper":
+        ps = await db.paper_states.find_one({"user_id": user.user_id}, {"_id": 0})
+        reserve = ps["usdc_balance"] if ps else cfg.allocated_usdc
+        initial = ps["initial_balance"] if ps else cfg.allocated_usdc
+        equity = reserve + deployed
+    else:
+        reserve = max(cfg.allocated_usdc - deployed, 0.0)
+        initial = cfg.allocated_usdc
+        equity = cfg.allocated_usdc + realized + unrealized
+
+    return {
+        "mode": cfg.mode,
+        "running": cfg.running,
+        "allocated_usdc": cfg.allocated_usdc,
+        "initial_balance": initial,
+        "reserve_usdc": round(reserve, 2),
+        "deployed_usdc": round(deployed, 2),
+        "equity_usdc": round(equity, 2),
+        "realized_pnl": round(realized, 2),
+        "unrealized_pnl": round(unrealized, 2),
+        "holdings": holdings,
+        "max_deployed_pct": cfg.max_deployed_pct,
+        "max_concurrent": cfg.max_concurrent_positions,
+    }
+
+
+@api.get("/dashboard/equity")
+async def equity_curve(user: User = Depends(get_current_user), limit: int = 500):
+    docs = await db.equity_curve.find({"user_id": user.user_id}, {"_id": 0}).sort("timestamp", -1).to_list(limit)
+    docs.reverse()
+    return docs
+
+
+@api.get("/dashboard/trades")
+async def trades(user: User = Depends(get_current_user), limit: int = 100):
+    docs = await db.trade_log.find({"user_id": user.user_id}, {"_id": 0}).sort("timestamp", -1).to_list(limit)
+    return docs
+
+
+@api.get("/dashboard/alerts")
+async def alerts(user: User = Depends(get_current_user), limit: int = 50):
+    docs = await db.alerts.find({"user_id": user.user_id}, {"_id": 0}).sort("timestamp", -1).to_list(limit)
+    return docs
+
+
+@api.get("/dashboard/signals")
+async def signals(user: User = Depends(get_current_user)):
+    cfg = await _get_or_create_config(user.user_id)
+    from indicators import evaluate_signal
+    out = []
+    cfg_dict = cfg.model_dump()
+    for sym in cfg.scanned_pairs:
+        candles = paper_market.get_candles(sym, 200)
+        sig = evaluate_signal(candles, cfg_dict)
+        out.append({
+            "symbol": sym,
+            "price": paper_market.get_price(sym),
+            "signal": sig["signal"],
+            "reasons": sig["reasons"],
+            "diagnostics": sig["diagnostics"],
+        })
+    return out
+
+
+# =============== BACKTEST ===============
+class BacktestIn(BaseModel):
+    symbol: str = "BTC"
+    days: int = 30
+
+
+@api.post("/backtest")
+async def backtest(body: BacktestIn, user: User = Depends(get_current_user)):
+    cfg = await _get_or_create_config(user.user_id)
+    result = run_backtest(cfg.model_dump(), body.symbol, body.days)
+    return result
+
+
+@api.get("/health")
+async def health():
+    return {"ok": True, "pulse_seconds": 5}
+
+
+# =============== MOUNT ===============
+app.include_router(api)
 app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
-    allow_origins=os.environ.get('CORS_ORIGINS', '*').split(','),
+    allow_origins=os.environ.get("CORS_ORIGINS", "*").split(","),
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)
-
-@app.on_event("shutdown")
-async def shutdown_db_client():
-    client.close()

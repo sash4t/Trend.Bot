@@ -1,0 +1,77 @@
+import React, { useCallback, useEffect, useState } from "react";
+import Header from "@/components/Header";
+import PnLCard from "@/components/PnLCard";
+import HoldingsPanel from "@/components/HoldingsPanel";
+import EquityChart from "@/components/EquityChart";
+import TradeLog from "@/components/TradeLog";
+import StrategySignals from "@/components/StrategySignals";
+import AlertsPanel from "@/components/AlertsPanel";
+import api from "@/lib/apiClient";
+
+export default function Dashboard() {
+  const [summary, setSummary] = useState(null);
+  const [equity, setEquity] = useState([]);
+  const [trades, setTrades] = useState([]);
+  const [signals, setSignals] = useState([]);
+  const [alerts, setAlerts] = useState([]);
+
+  const load = useCallback(async () => {
+    try {
+      const [s, e, t, sg, al] = await Promise.all([
+        api.get("/dashboard/summary"),
+        api.get("/dashboard/equity"),
+        api.get("/dashboard/trades"),
+        api.get("/dashboard/signals"),
+        api.get("/dashboard/alerts"),
+      ]);
+      setSummary(s.data); setEquity(e.data); setTrades(t.data); setSignals(sg.data); setAlerts(al.data);
+    } catch { /* ignore */ }
+  }, []);
+
+  useEffect(() => {
+    load();
+    const id = setInterval(load, 5000);
+    return () => clearInterval(id);
+  }, [load]);
+
+  return (
+    <div className="min-h-screen bg-[#0A0A0A]">
+      <Header summary={summary} refresh={load} />
+      <main className="max-w-[1500px] mx-auto p-6 space-y-6">
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-3">
+          <div>
+            <h1 className="font-heading text-3xl md:text-4xl font-medium tracking-tight">Terminal</h1>
+            <p className="text-zinc-500 text-sm mt-1 font-mono uppercase tracking-widest">
+              {summary?.mode?.toUpperCase() || "PAPER"} MODE ·
+              <span className={summary?.running ? "text-[#00F0FF]" : "text-zinc-500"}>
+                {" "}{summary?.running ? "RUNNING" : "PAUSED"}
+              </span>
+              {" · PULSE 5s"}
+            </p>
+          </div>
+          <div className="text-xs text-zinc-500 font-mono">
+            Scanning: {(summary?.holdings?.length ?? 0)} open positions · Reserve {(summary?.reserve_usdc ?? 0).toLocaleString()} USDC
+          </div>
+        </div>
+
+        <PnLCard summary={summary} />
+
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div className="lg:col-span-2"><EquityChart points={equity} /></div>
+          <StrategySignals signals={signals} />
+        </div>
+
+        <HoldingsPanel summary={summary} />
+
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div className="lg:col-span-2"><TradeLog trades={trades} /></div>
+          <AlertsPanel alerts={alerts} />
+        </div>
+
+        <div className="text-xs text-zinc-600 text-center py-4 uppercase tracking-widest font-mono">
+          Spot only · No leverage · No return promises · You control every risk parameter
+        </div>
+      </main>
+    </div>
+  );
+}

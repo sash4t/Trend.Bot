@@ -1,0 +1,396 @@
+"""Async bot engine — pulses every 5 seconds for all running users.
+
+For each running user config:
+  1. Update market data (paper mode uses paper_market; live mode reads HL mids/candles)
+  2. Manage open positions (stop-loss, take-profit, trailing, time-exit)
+  3. Scan configured pairs for entry signals
+  4. Enter new positions if slots + reserve allow
+  5. Record equity point, alerts, trade log
+"""
+import asyncio
+import logging
+from datetime import datetime, timezone, timedelta
+from typing import Dict, List, Optional
+
+from motor.motor_asyncio import AsyncIOMotorDatabase
+
+import paper_market
+import indicators
+from models import (
+    BotConfig,
+    Position,
+    TradeLogEntry,
+    AlertItem,
+    EquityPoint,
+    PaperState,
+    utcnow,
+    new_id,
+)
+
+log = logging.getLogger("bot_engine")
+
+PULSE_SECONDS = 5
+
+
+class BotEngine:
+    def __init__(self, db: AsyncIOMotorDatabase):
+        self.db = db
+        self._task: Optional[asyncio.Task] = None
+        self._stop = False
+
+    def start(self):
+        if self._task and not self._task.done():
+            return
+        self._stop = False
+        self._task = asyncio.create_task(self._loop())
+        log.info("Bot engine started, pulse=%ss", PULSE_SECONDS)
+
+    async def stop(self):
+        self._stop = True
+        if self._task:
+            self._task.cancel()
+
+    async def _loop(self):
+        while not self._stop:
+            try:
+                await self._pulse()
+            except Exception as e:
+                log.exception("Pulse failed: %s", e)
+            await asyncio.sleep(PULSE_SECONDS)
+
+    async def _pulse(self):
+        # Fetch all running configs
+        configs = await self.db.bot_configs.find({"running": True}, {"_id": 0}).to_list(500)
+        if not configs:
+            return
+
+        # Union of all scanned symbols → tick paper market once
+        all_symbols = set()
+        for c in configs:
+            all_symbols.update(c.get("scanned_pairs", []))
+        paper_market.tick_all(list(all_symbols))
+
+        for c in configs:
+            try:
+                await self._process_user(BotConfig(**c))
+            except Exception as e:
+                log.exception("Process user failed: %s", e)
+
+    async def _get_prices(self, cfg: BotConfig) -> Dict[str, float]:
+        # Paper mode uses simulator; live uses HL mids
+        if cfg.mode == "paper":
+            return paper_market.all_prices(cfg.scanned_pairs)
+        # Live: use HL info mids
+        try:
+            from hyperliquid.info import Info
+            from hyperliquid.utils import constants
+            creds = await self.db.hl_credentials.find_one({"user_id": cfg.user_id}, {"_id": 0})
+            url = constants.TESTNET_API_URL if creds and creds.get("network") == "testnet" else constants.MAINNET_API_URL
+            info = Info(url, skip_ws=True)
+            mids = info.all_mids()
+            # Hyperliquid spot symbols come as "@n" or explicit; try to match by prefix
+            out = {}
+            for s in cfg.scanned_pairs:
+                # try direct
+                p = mids.get(f"{s}/USDC") or mids.get(s)
+                if p is not None:
+                    out[s] = float(p)
+            return out
+        except Exception as e:
+            log.warning("Live price fetch fallback to paper for %s: %s", cfg.user_id, e)
+            return paper_market.all_prices(cfg.scanned_pairs)
+
+    async def _get_candles(self, symbol: str, cfg: BotConfig) -> List[Dict]:
+        # For strategy signals use paper's per-minute candles (works for both modes for MVP)
+        return paper_market.get_candles(symbol, limit=200)
+
+    async def _paper_state(self, user_id: str) -> PaperState:
+        doc = await self.db.paper_states.find_one({"user_id": user_id}, {"_id": 0})
+        if not doc:
+            return None
+        return PaperState(**doc)
+
+    async def _write_alert(self, user_id: str, level: str, message: str):
+        a = AlertItem(user_id=user_id, level=level, message=message)
+        d = a.model_dump()
+        d["timestamp"] = d["timestamp"].isoformat()
+        await self.db.alerts.insert_one(d)
+
+    async def _record_trade(self, user_id: str, symbol: str, side: str, qty: float, price: float, reason: str, mode: str):
+        t = TradeLogEntry(
+            user_id=user_id,
+            symbol=symbol,
+            side=side,
+            qty=qty,
+            price=price,
+            usdc_value=qty * price,
+            reason=reason,
+            mode=mode,
+        )
+        d = t.model_dump()
+        d["timestamp"] = d["timestamp"].isoformat()
+        await self.db.trade_log.insert_one(d)
+
+    async def _record_equity(self, user_id: str, equity: float, reserve: float, deployed: float):
+        e = EquityPoint(user_id=user_id, equity_usdc=equity, reserve_usdc=reserve, deployed_usdc=deployed)
+        d = e.model_dump()
+        d["timestamp"] = d["timestamp"].isoformat()
+        await self.db.equity_curve.insert_one(d)
+
+    async def _process_user(self, cfg: BotConfig):
+        prices = await self._get_prices(cfg)
+
+        # Fetch open positions
+        open_positions_docs = await self.db.positions.find(
+            {"user_id": cfg.user_id, "status": "open"}, {"_id": 0}
+        ).to_list(100)
+        open_positions = [Position(**p) for p in open_positions_docs]
+
+        # --- 1. Manage existing positions ---
+        for pos in open_positions:
+            price = prices.get(pos.symbol)
+            if price is None:
+                continue
+            # Trailing high update
+            new_trailing = max(pos.trailing_high or pos.entry_price, price)
+            update = {"trailing_high": new_trailing}
+            exit_reason = None
+            # Stop-loss
+            if price <= pos.stop_loss:
+                exit_reason = f"Stop-loss hit at {price:.4f}"
+            # Take-profit
+            elif pos.take_profit and price >= pos.take_profit:
+                exit_reason = f"Take-profit hit at {price:.4f}"
+            # Trailing stop
+            elif cfg.trailing_stop_pct and new_trailing > pos.entry_price:
+                trail_stop = new_trailing * (1 - cfg.trailing_stop_pct / 100)
+                if price <= trail_stop:
+                    exit_reason = f"Trailing stop hit at {price:.4f}"
+            # Time-based exit
+            elif cfg.time_exit_hours:
+                # entry_time may come back as str from mongo
+                et = pos.entry_time
+                if isinstance(et, str):
+                    et = datetime.fromisoformat(et)
+                if et.tzinfo is None:
+                    et = et.replace(tzinfo=timezone.utc)
+                age_h = (utcnow() - et).total_seconds() / 3600
+                if age_h >= cfg.time_exit_hours and price <= pos.entry_price:
+                    exit_reason = f"Time exit after {age_h:.1f}h flat/unprofitable"
+
+            if exit_reason:
+                await self._close_position(pos, price, exit_reason, cfg)
+            else:
+                await self.db.positions.update_one({"id": pos.id}, {"$set": update})
+
+        # --- 2. Compute deployed capital & reserve ---
+        open_positions_docs = await self.db.positions.find(
+            {"user_id": cfg.user_id, "status": "open"}, {"_id": 0}
+        ).to_list(100)
+        open_positions = [Position(**p) for p in open_positions_docs]
+
+        deployed_val = 0.0
+        for pos in open_positions:
+            p = prices.get(pos.symbol, pos.entry_price)
+            deployed_val += pos.qty * p
+
+        # Reserve/available
+        if cfg.mode == "paper":
+            ps = await self._paper_state(cfg.user_id)
+            reserve = ps.usdc_balance if ps else 0.0
+            equity = reserve + deployed_val
+        else:
+            # Live: for MVP, treat allocated_usdc as reserve pool; deployed tracked internally
+            reserve = max(cfg.allocated_usdc - deployed_val, 0.0)
+            equity = cfg.allocated_usdc  # baseline; PnL tracked from trade log realized+unrealized
+
+        await self._record_equity(cfg.user_id, equity, reserve, deployed_val)
+
+        # --- 3. Look for new entries ---
+        max_deploy = cfg.allocated_usdc * (cfg.max_deployed_pct / 100)
+        room_slots = cfg.max_concurrent_positions - len(open_positions)
+        room_usd = max_deploy - deployed_val
+
+        if room_slots <= 0 or room_usd <= 5:
+            return
+
+        held_symbols = {p.symbol for p in open_positions}
+        cfg_dict = cfg.model_dump()
+
+        for sym in cfg.scanned_pairs:
+            if room_slots <= 0 or room_usd <= 5:
+                break
+            if sym in held_symbols:
+                continue
+            candles = await self._get_candles(sym, cfg)
+            sig = indicators.evaluate_signal(candles, cfg_dict)
+            if not sig["signal"]:
+                continue
+            price = prices.get(sym)
+            if not price or price <= 0:
+                continue
+            # Position sizing
+            pos_size_usd = min(
+                cfg.allocated_usdc * (cfg.max_position_pct / 100),
+                room_usd,
+                reserve,
+            )
+            if pos_size_usd < 5:  # dust check
+                continue
+            qty = pos_size_usd / price
+            stop_loss = price * (1 - cfg.stop_loss_pct / 100)
+            take_profit = price * (1 + cfg.take_profit_pct / 100) if cfg.take_profit_pct else None
+            reason = "; ".join(sig["reasons"])
+            await self._open_position(cfg, sym, qty, price, stop_loss, take_profit, reason)
+            room_slots -= 1
+            room_usd -= pos_size_usd
+            reserve -= pos_size_usd
+
+    async def _open_position(self, cfg: BotConfig, symbol: str, qty: float, price: float, stop_loss: float, take_profit: Optional[float], reason: str):
+        # Paper: decrement paper cash. Live: place spot market buy.
+        if cfg.mode == "live":
+            try:
+                from hyperliquid_service import place_spot_market
+                creds = await self.db.hl_credentials.find_one({"user_id": cfg.user_id}, {"_id": 0})
+                if not creds:
+                    await self._write_alert(cfg.user_id, "warning", f"Live entry aborted for {symbol}: no HL credentials")
+                    return
+                coin = f"{symbol}/USDC"
+                res = place_spot_market(
+                    creds["main_address"], creds["encrypted_agent_key"], creds.get("network", "mainnet"),
+                    coin, True, qty
+                )
+                if res.get("status") != "ok":
+                    await self._write_alert(cfg.user_id, "danger", f"Live buy {symbol} failed: {res}")
+                    return
+            except Exception as e:
+                await self._write_alert(cfg.user_id, "danger", f"Live buy exception {symbol}: {e}")
+                return
+        else:
+            # paper cash decrement
+            cost = qty * price
+            r = await self.db.paper_states.update_one(
+                {"user_id": cfg.user_id, "usdc_balance": {"$gte": cost}},
+                {"$inc": {"usdc_balance": -cost}},
+            )
+            if r.modified_count == 0:
+                return
+
+        pos = Position(
+            user_id=cfg.user_id,
+            symbol=symbol,
+            qty=qty,
+            entry_price=price,
+            stop_loss=stop_loss,
+            take_profit=take_profit,
+            trailing_high=price,
+            entry_reason=reason,
+            mode=cfg.mode,
+        )
+        d = pos.model_dump()
+        d["entry_time"] = d["entry_time"].isoformat()
+        await self.db.positions.insert_one(d)
+        await self._record_trade(cfg.user_id, symbol, "BUY", qty, price, reason, cfg.mode)
+        await self._write_alert(cfg.user_id, "info", f"Opened {symbol} @ {price:.4f} — {reason}")
+
+    async def _close_position(self, pos: Position, price: float, reason: str, cfg: BotConfig):
+        proceeds = pos.qty * price
+        if cfg.mode == "live":
+            try:
+                from hyperliquid_service import place_spot_market
+                creds = await self.db.hl_credentials.find_one({"user_id": pos.user_id}, {"_id": 0})
+                if creds:
+                    coin = f"{pos.symbol}/USDC"
+                    place_spot_market(
+                        creds["main_address"], creds["encrypted_agent_key"], creds.get("network", "mainnet"),
+                        coin, False, pos.qty
+                    )
+            except Exception as e:
+                await self._write_alert(pos.user_id, "danger", f"Live sell exception {pos.symbol}: {e}")
+        else:
+            await self.db.paper_states.update_one(
+                {"user_id": pos.user_id}, {"$inc": {"usdc_balance": proceeds}}
+            )
+        pnl = (price - pos.entry_price) * pos.qty
+        await self.db.positions.update_one(
+            {"id": pos.id},
+            {"$set": {
+                "status": "closed",
+                "exit_price": price,
+                "exit_time": utcnow().isoformat(),
+                "exit_reason": reason,
+                "realized_pnl_usdc": pnl,
+            }},
+        )
+        await self._record_trade(pos.user_id, pos.symbol, "SELL", pos.qty, price, reason, cfg.mode)
+        level = "success" if pnl >= 0 else "warning"
+        if "Stop-loss" in reason:
+            level = "danger"
+        await self._write_alert(
+            pos.user_id, level, f"Closed {pos.symbol} @ {price:.4f} — {reason} — PnL {pnl:+.2f} USDC"
+        )
+
+
+# ------------- Backtesting -------------
+def run_backtest(cfg: Dict, symbol: str, days: int = 30) -> Dict:
+    """Simple long-only backtest using generated historical hourly candles."""
+    candles = paper_market.generate_backtest_series(symbol, days)
+    equity = cfg.get("allocated_usdc", 1000.0)
+    start = equity
+    max_equity = equity
+    max_dd = 0.0
+    losing_streak = 0
+    max_losing_streak = 0
+    trades = []
+    position = None
+    for i in range(60, len(candles)):
+        window = candles[: i + 1]
+        price = window[-1]["c"]
+        if position:
+            # exit checks
+            exit_reason = None
+            if price <= position["stop"]:
+                exit_reason = "stop-loss"
+            elif position.get("tp") and price >= position["tp"]:
+                exit_reason = "take-profit"
+            if exit_reason:
+                pnl = (price - position["entry"]) * position["qty"]
+                equity += pnl
+                trades.append({"pnl": pnl, "reason": exit_reason, "entry": position["entry"], "exit": price})
+                if pnl < 0:
+                    losing_streak += 1
+                    max_losing_streak = max(max_losing_streak, losing_streak)
+                else:
+                    losing_streak = 0
+                position = None
+        else:
+            sig = indicators.evaluate_signal(window, cfg)
+            if sig["signal"]:
+                size_usd = equity * (cfg["max_position_pct"] / 100)
+                qty = size_usd / price
+                position = {
+                    "entry": price,
+                    "qty": qty,
+                    "stop": price * (1 - cfg["stop_loss_pct"] / 100),
+                    "tp": price * (1 + cfg["take_profit_pct"] / 100) if cfg.get("take_profit_pct") else None,
+                    "reasons": sig["reasons"],
+                }
+        # mark-to-market equity for DD
+        mtm = equity + (position["qty"] * (price - position["entry"]) if position else 0)
+        max_equity = max(max_equity, mtm)
+        dd = (max_equity - mtm) / max_equity * 100 if max_equity > 0 else 0
+        max_dd = max(max_dd, dd)
+
+    total_pnl = equity - start
+    return {
+        "symbol": symbol,
+        "days": days,
+        "start_equity": start,
+        "end_equity": round(equity, 2),
+        "total_pnl": round(total_pnl, 2),
+        "total_return_pct": round(total_pnl / start * 100, 2),
+        "max_drawdown_pct": round(max_dd, 2),
+        "max_losing_streak": max_losing_streak,
+        "trades": len(trades),
+        "trade_details": trades[-50:],
+    }
