@@ -23,6 +23,46 @@ def _api_url(network: str) -> str:
     return constants.TESTNET_API_URL if network == "testnet" else constants.MAINNET_API_URL
 
 
+# ------ WebSocket-streamed mids (sub-second updates) ------
+_ws_info: Dict[str, Info] = {}
+_ws_mids: Dict[str, Dict[str, float]] = {}  # network -> {hl_name: price}
+_ws_last_msg: Dict[str, float] = {}
+_ws_lock = Lock()
+
+
+def _ws_callback(network: str):
+    def _handle(msg):
+        try:
+            data = msg.get("data") or {}
+            mids = data.get("mids") or {}
+            if mids:
+                parsed = {}
+                for k, v in mids.items():
+                    try:
+                        parsed[k] = float(v)
+                    except (TypeError, ValueError):
+                        continue
+                _ws_mids[network] = parsed
+                _ws_last_msg[network] = time.time()
+        except Exception as e:
+            log.warning("WS callback error on %s: %s", network, e)
+    return _handle
+
+
+def ensure_ws(network: str):
+    """Start a WS-subscribed Info client (once per network) that streams allMids."""
+    with _ws_lock:
+        if network in _ws_info:
+            return
+        try:
+            info = Info(_api_url(network), skip_ws=False)
+            info.subscribe({"type": "allMids"}, _ws_callback(network))
+            _ws_info[network] = info
+            log.info("HL WebSocket connected for %s (streaming allMids)", network)
+        except Exception as e:
+            log.warning("HL WebSocket connect failed on %s: %s (falling back to REST cache)", network, e)
+
+
 # ------ Shared public Info clients per network ------
 _info_clients: Dict[str, Info] = {}
 _info_lock = Lock()
@@ -149,15 +189,33 @@ _MIDS_TTL = 4  # seconds
 
 
 def get_live_mids(network: str) -> Dict[str, float]:
-    """Return {base_symbol_uppercase: price} for known USDC spot pairs. Cached ~4s."""
+    """Return {base_symbol_uppercase: price} for known USDC spot pairs.
+    Prefers WebSocket stream (sub-second freshness); falls back to REST cached ~4s."""
+    ensure_ws(network)
     now = time.time()
+
+    # Prefer WS if data is fresh (< 30s since last msg)
+    ws_data = _ws_mids.get(network)
+    ws_ts = _ws_last_msg.get(network, 0)
+    if ws_data and now - ws_ts < 30:
+        name_map = _get_spot_name_map(network)
+        out: Dict[str, float] = {}
+        for base, hl_name in name_map.items():
+            v = ws_data.get(hl_name)
+            if v is not None:
+                out[base] = v
+        if out:
+            _mids_cache[network] = (now, out)
+            return out
+
+    # Fallback: REST
     cached = _mids_cache.get(network)
     if cached and now - cached[0] < _MIDS_TTL:
         return cached[1]
     try:
         info = _get_info(network)
-        mids = info.all_mids()  # {hl_name: "price_str"}
-        name_map = _get_spot_name_map(network)  # base -> hl_name
+        mids = info.all_mids()
+        name_map = _get_spot_name_map(network)
         out: Dict[str, float] = {}
         for base, hl_name in name_map.items():
             v = mids.get(hl_name)
@@ -171,6 +229,52 @@ def get_live_mids(network: str) -> Dict[str, float]:
     except Exception as e:
         log.warning("live mids fetch failed on %s: %s", network, e)
         return _mids_cache.get(network, (0, {}))[1]
+
+
+# ------ Trending: 24h volume + change% for spot pairs ------
+_trending_cache: Dict[str, Tuple[float, List[Dict]]] = {}
+_TRENDING_TTL = 60  # 1 minute
+
+
+def get_trending(network: str, top: int = 20) -> List[Dict]:
+    now = time.time()
+    cached = _trending_cache.get(network)
+    if cached and now - cached[0] < _TRENDING_TTL:
+        return cached[1][:top]
+    try:
+        info = _get_info(network)
+        meta, ctxs = info.spot_meta_and_asset_ctxs()
+        name_map = _get_spot_name_map(network)
+        base_by_hl = {v: k for k, v in name_map.items()}
+        universe = meta.get("universe", [])
+        rows = []
+        for i, ctx in enumerate(ctxs):
+            if i >= len(universe):
+                continue
+            pair = universe[i]
+            hl_name = pair.get("name") or f"@{pair.get('index')}"
+            base = base_by_hl.get(hl_name)
+            if not base:
+                continue
+            try:
+                mark = float(ctx.get("markPx", 0) or 0)
+                prev = float(ctx.get("prevDayPx", 0) or 0)
+                vol = float(ctx.get("dayNtlVlm", 0) or 0)
+            except (TypeError, ValueError):
+                continue
+            change_pct = ((mark - prev) / prev * 100) if prev > 0 else 0.0
+            rows.append({
+                "symbol": base,
+                "price": mark,
+                "change_24h_pct": round(change_pct, 2),
+                "volume_24h_usdc": round(vol, 2),
+            })
+        rows.sort(key=lambda r: r["volume_24h_usdc"], reverse=True)
+        _trending_cache[network] = (now, rows)
+        return rows[:top]
+    except Exception as e:
+        log.warning("trending fetch failed on %s: %s", network, e)
+        return _trending_cache.get(network, (0, []))[1][:top]
 
 
 # ------ Authenticated actions ------

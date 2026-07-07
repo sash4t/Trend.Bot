@@ -23,7 +23,7 @@ from models import (  # noqa: E402
 )
 from security import encrypt  # noqa: E402
 from bot_engine import BotEngine, run_backtest  # noqa: E402
-from hyperliquid_service import validate_credentials, get_spot_balances  # noqa: E402
+from hyperliquid_service import validate_credentials, get_spot_balances, get_trending, ensure_ws  # noqa: E402
 import paper_market  # noqa: E402
 from presets import list_presets, get_preset  # noqa: E402
 
@@ -455,6 +455,41 @@ async def list_hl_pairs(user: User = Depends(get_current_user), network: str = "
         return {"network": network, "pairs": sorted(m.keys())}
     except Exception as e:
         return {"network": network, "pairs": [], "error": str(e)}
+
+
+@api.get("/hl/trending")
+async def hl_trending(user: User = Depends(get_current_user), network: str = "mainnet", top: int = 15):
+    return {"network": network, "trending": get_trending(network, top)}
+
+
+class TopupIn(BaseModel):
+    amount_usdc: float
+
+
+@api.post("/bot/topup")
+async def bot_topup(body: TopupIn, user: User = Depends(get_current_user)):
+    if body.amount_usdc <= 0:
+        raise HTTPException(status_code=400, detail="Amount must be > 0")
+    cfg = await _get_or_create_config(user.user_id)
+    new_alloc = cfg.allocated_usdc + body.amount_usdc
+    await db.bot_configs.update_one(
+        {"user_id": user.user_id},
+        {"$set": {"allocated_usdc": new_alloc, "updated_at": utcnow().isoformat()}},
+    )
+    if cfg.mode == "paper":
+        # Paper: also add to virtual USDC balance
+        await db.paper_states.update_one(
+            {"user_id": user.user_id},
+            {"$inc": {"usdc_balance": body.amount_usdc},
+             "$set": {"updated_at": utcnow().isoformat()}},
+        )
+    await db.alerts.insert_one({
+        "id": new_id("alt_"), "user_id": user.user_id,
+        "level": "success",
+        "message": f"DCA top-up: +{body.amount_usdc:.2f} USDC. New allocation: {new_alloc:.2f} USDC",
+        "timestamp": utcnow().isoformat(),
+    })
+    return {"ok": True, "allocated_usdc": new_alloc, "added": body.amount_usdc}
 
 
 # =============== BACKTEST ===============

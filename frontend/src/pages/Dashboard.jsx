@@ -6,6 +6,8 @@ import EquityChart from "@/components/EquityChart";
 import TradeLog from "@/components/TradeLog";
 import StrategySignals from "@/components/StrategySignals";
 import AlertsPanel from "@/components/AlertsPanel";
+import TrendingPanel from "@/components/TrendingPanel";
+import TopupWidget from "@/components/TopupWidget";
 import api from "@/lib/apiClient";
 
 export default function Dashboard() {
@@ -14,17 +16,19 @@ export default function Dashboard() {
   const [trades, setTrades] = useState([]);
   const [signals, setSignals] = useState([]);
   const [alerts, setAlerts] = useState([]);
+  const [cfg, setCfg] = useState(null);
 
   const load = useCallback(async () => {
     try {
-      const [s, e, t, sg, al] = await Promise.all([
+      const [s, e, t, sg, al, c] = await Promise.all([
         api.get("/dashboard/summary"),
         api.get("/dashboard/equity"),
         api.get("/dashboard/trades"),
         api.get("/dashboard/signals"),
         api.get("/dashboard/alerts"),
+        api.get("/bot/config"),
       ]);
-      setSummary(s.data); setEquity(e.data); setTrades(t.data); setSignals(sg.data); setAlerts(al.data);
+      setSummary(s.data); setEquity(e.data); setTrades(t.data); setSignals(sg.data); setAlerts(al.data); setCfg(c.data);
     } catch { /* ignore */ }
   }, []);
 
@@ -58,15 +62,20 @@ export default function Dashboard() {
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="lg:col-span-2"><EquityChart points={equity} /></div>
-          <StrategySignals signals={signals} />
+          <div className="space-y-6">
+            <TopupWidget summary={summary} refresh={load} />
+            <StrategySignals signals={signals} />
+          </div>
         </div>
 
         <HoldingsPanel summary={summary} />
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="lg:col-span-2"><TradeLog trades={trades} /></div>
-          <AlertsPanel alerts={alerts} />
+          <TrendingPanel scannedPairs={cfg?.scanned_pairs || []} onAdded={load} />
         </div>
+
+        <AlertsPanel alerts={alerts} />
 
         <div className="text-xs text-zinc-600 text-center py-4 uppercase tracking-widest font-mono">
           Spot only · No leverage · No return promises · You control every risk parameter
