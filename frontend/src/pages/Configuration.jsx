@@ -159,10 +159,8 @@ export default function Configuration() {
           <Row label="ATR minimum (%) — volatility gate" hint="Skip flat/choppy markets.">
             <NumInput value={cfg.atr_min} onChange={(v) => set("atr_min", v)} step={0.1} min={0} max={20} />
           </Row>
-          <Row label="Scanned pairs (comma separated)" hint="Base symbols; USDC is quote.">
-            <input value={(cfg.scanned_pairs || []).join(",")}
-                   onChange={(e) => setCfg((prev) => ({ ...prev, scanned_pairs: e.target.value.split(",").map((s) => s.trim().toUpperCase()).filter(Boolean), active_preset: null }))}
-                   className="w-full bg-[#0A0A0A] border border-[#27272A] focus:border-[#00F0FF] px-3 py-2 font-mono text-sm outline-none" />
+          <Row label="Scanned pairs" hint="Fixed: every USDC-quoted spot pair on Hyperliquid is scanned every pulse.">
+            <div className="text-xs font-mono text-[#00F0FF] uppercase tracking-widest">ALL HL SPOT PAIRS</div>
           </Row>
         </div>
 

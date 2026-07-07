@@ -67,12 +67,24 @@ class BotEngine:
         # Union of all scanned symbols → tick paper market once
         all_symbols = set()
         for c in configs:
-            all_symbols.update(c.get("scanned_pairs", []))
+            # Always scan the full HL spot universe when possible
+            try:
+                from hyperliquid_service import _get_spot_name_map
+                net = "mainnet"
+                m = _get_spot_name_map(net)
+                syms = sorted(m.keys()) if m else (c.get("scanned_pairs") or [])
+            except Exception:
+                syms = c.get("scanned_pairs") or []
+            c["_resolved_pairs"] = syms
+            all_symbols.update(syms)
         paper_market.tick_all(list(all_symbols))
 
         for c in configs:
             try:
-                await self._process_user(BotConfig(**c))
+                cfg_obj = BotConfig(**{k: v for k, v in c.items() if k != "_resolved_pairs"})
+                if c.get("_resolved_pairs"):
+                    cfg_obj.scanned_pairs = c["_resolved_pairs"]
+                await self._process_user(cfg_obj)
             except Exception as e:
                 log.exception("Process user failed: %s", e)
 

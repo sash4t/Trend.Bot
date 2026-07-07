@@ -409,6 +409,24 @@ async def alerts(user: User = Depends(get_current_user), limit: int = 50):
     return docs
 
 
+async def _resolve_scanned_pairs(cfg) -> list:
+    """Always scan the full HL USDC-quoted spot universe. Falls back to config's
+    scanned_pairs (or a safe default) if the HL meta fetch fails."""
+    try:
+        network = "mainnet"
+        if cfg.mode == "live":
+            creds = await db.hl_credentials.find_one({"user_id": cfg.user_id}, {"_id": 0})
+            if creds:
+                network = creds.get("network", "mainnet")
+        from hyperliquid_service import _get_spot_name_map
+        m = _get_spot_name_map(network)
+        if m:
+            return sorted(m.keys())
+    except Exception:
+        pass
+    return cfg.scanned_pairs or ["HYPE", "PURR", "PENGU", "FARTCOIN", "POPCAT"]
+
+
 @api.get("/dashboard/signals")
 async def signals(user: User = Depends(get_current_user)):
     cfg = await _get_or_create_config(user.user_id)
@@ -418,7 +436,9 @@ async def signals(user: User = Depends(get_current_user)):
     creds = None
     if cfg.mode == "live":
         creds = await db.hl_credentials.find_one({"user_id": user.user_id}, {"_id": 0})
-    for sym in cfg.scanned_pairs:
+    pairs = cfg.scanned_pairs or ["HYPE", "PURR", "PENGU", "FARTCOIN", "POPCAT"]
+    # Signals view is display-only; keep it snappy. The bot engine scans the full HL universe.
+    for sym in pairs[:8]:
         candles = None
         price = None
         if cfg.mode == "live" and creds:
