@@ -37,7 +37,7 @@ export default function TrendingPanel({ scannedPairs, onAdded }) {
     <div data-testid="trending-panel" className="bg-[#121212] border border-[#27272A]">
       <div className="px-5 py-4 border-b border-[#27272A] flex items-center justify-between">
         <div className="font-heading text-lg">Trending on Hyperliquid</div>
-        <div className="text-xs text-zinc-500 font-mono uppercase tracking-widest">24H volume</div>
+        <div className="hidden sm:block text-xs text-zinc-500 font-mono uppercase tracking-widest">24H volume</div>
       </div>
       <div className="max-h-[360px] overflow-y-auto">
         {loading && rows.length === 0 && (

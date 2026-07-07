@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
-import { AlertTriangle, Power, Pause, Play } from "lucide-react";
+import { AlertTriangle, Power, Pause, Play, Menu, X } from "lucide-react";
 import api from "@/lib/apiClient";
 import { TEST_IDS } from "@/constants/testIds";
 import { useAuth } from "@/contexts/AuthContext";
@@ -14,6 +14,7 @@ export default function Header({ summary, refresh }) {
   const nav = useNavigate();
   const { user, logout } = useAuth();
   const [busy, setBusy] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
 
   const mode = summary?.mode || "paper";
   const running = summary?.running;
@@ -58,7 +59,7 @@ export default function Header({ summary, refresh }) {
 
   return (
     <header className="bg-[#0A0A0A] border-b border-[#27272A] sticky top-0 z-40">
-      <div className="max-w-[1500px] mx-auto px-6 flex items-center gap-4 h-16">
+      <div className="max-w-[1500px] mx-auto px-4 md:px-6 flex items-center gap-2 md:gap-4 h-16">
         <div className="font-heading text-xl font-medium">Trend<span className="neon-text">.</span>Bot</div>
         <div className="hidden md:flex items-center ml-6">
           <NavLink data-testid={TEST_IDS.navDashboard} to="/dashboard" className={({isActive}) => `${linkBase} ${isActive ? linkActive : linkIdle}`}>Dashboard</NavLink>
@@ -90,15 +91,27 @@ export default function Header({ summary, refresh }) {
             </button>
           )}
           <button data-testid={TEST_IDS.killSwitchBtn} onClick={kill} disabled={busy}
-                  className="text-xs px-4 py-1.5 bg-red-500 text-white font-bold uppercase tracking-widest hover:bg-red-600 flex items-center gap-1">
-            <Power className="w-3 h-3" /> Kill Switch
+                  className="text-xs px-3 md:px-4 py-1.5 bg-red-500 text-white font-bold uppercase tracking-widest hover:bg-red-600 flex items-center gap-1">
+            <Power className="w-3 h-3" /> <span className="hidden sm:inline">Kill Switch</span><span className="sm:hidden">Kill</span>
           </button>
           <div className="hidden md:flex items-center gap-2 pl-3 border-l border-[#27272A]">
             {user?.picture && <img src={user.picture} alt="" className="w-7 h-7 rounded-full border border-[#27272A]" />}
             <button data-testid={TEST_IDS.logoutBtn} onClick={doLogout} className="text-xs text-zinc-500 hover:text-white uppercase tracking-wider">Logout</button>
           </div>
+          <button onClick={() => setMobileOpen(v => !v)} className="md:hidden p-1.5 border border-[#27272A] text-zinc-300" aria-label="Toggle menu">
+            {mobileOpen ? <X className="w-4 h-4"/> : <Menu className="w-4 h-4"/>}
+          </button>
         </div>
       </div>
+      {mobileOpen && (
+        <div className="md:hidden border-t border-[#27272A] bg-[#0A0A0A]">
+          <NavLink onClick={() => setMobileOpen(false)} data-testid={TEST_IDS.navDashboard} to="/dashboard" className={({isActive}) => `block px-6 py-3 text-xs uppercase tracking-widest font-mono ${isActive ? "text-[#00F0FF]" : "text-zinc-300"}`}>Dashboard</NavLink>
+          <NavLink onClick={() => setMobileOpen(false)} data-testid={TEST_IDS.navConfig} to="/configuration" className={({isActive}) => `block px-6 py-3 text-xs uppercase tracking-widest font-mono ${isActive ? "text-[#00F0FF]" : "text-zinc-300"}`}>Configuration</NavLink>
+          <NavLink onClick={() => setMobileOpen(false)} data-testid={TEST_IDS.navOnboarding} to="/onboarding" className={({isActive}) => `block px-6 py-3 text-xs uppercase tracking-widest font-mono ${isActive ? "text-[#00F0FF]" : "text-zinc-300"}`}>Connect</NavLink>
+          <NavLink onClick={() => setMobileOpen(false)} data-testid={TEST_IDS.navBacktest} to="/backtest" className={({isActive}) => `block px-6 py-3 text-xs uppercase tracking-widest font-mono ${isActive ? "text-[#00F0FF]" : "text-zinc-300"}`}>Backtest</NavLink>
+          <button data-testid={TEST_IDS.logoutBtn} onClick={doLogout} className="block w-full text-left px-6 py-3 text-xs text-zinc-500 uppercase tracking-wider border-t border-[#27272A]">Logout</button>
+        </div>
+      )}
     </header>
   );
 }
