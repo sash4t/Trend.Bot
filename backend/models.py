@@ -76,6 +76,7 @@ class BotConfig(BaseModel):
     atr_min: float = 0.05                    # min ATR% to avoid flat
     time_exit_hours: int = 48
     scanned_pairs: List[str] = Field(default_factory=lambda: ["HYPE", "PURR", "PENGU", "FARTCOIN", "POPCAT"])
+    active_preset: Optional[str] = None      # 'conservative' | 'moderate' | 'aggressive'
     mode: str = "paper"                     # paper | live
     running: bool = False
     updated_at: datetime = Field(default_factory=utcnow)

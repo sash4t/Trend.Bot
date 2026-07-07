@@ -25,6 +25,7 @@ from security import encrypt  # noqa: E402
 from bot_engine import BotEngine, run_backtest  # noqa: E402
 from hyperliquid_service import validate_credentials, get_spot_balances  # noqa: E402
 import paper_market  # noqa: E402
+from presets import list_presets, get_preset  # noqa: E402
 
 MONGO_URL = os.environ["MONGO_URL"]
 DB_NAME = os.environ["DB_NAME"]
@@ -229,6 +230,32 @@ async def update_config(body: BotConfigIn, user: User = Depends(get_current_user
             )
     cfg = await _get_or_create_config(user.user_id)
     return cfg.model_dump()
+
+
+@api.get("/bot/presets")
+async def bot_presets(user: User = Depends(get_current_user)):
+    return list_presets()
+
+
+class PresetIn(BaseModel):
+    key: str
+
+
+@api.post("/bot/preset")
+async def apply_preset(body: PresetIn, user: User = Depends(get_current_user)):
+    preset = get_preset(body.key)
+    if not preset:
+        raise HTTPException(status_code=404, detail=f"Unknown preset '{body.key}'")
+    current = await _get_or_create_config(user.user_id)
+    open_count = await db.positions.count_documents({"user_id": user.user_id, "status": "open"})
+    if open_count > 0 and current.running:
+        raise HTTPException(status_code=409, detail="Close open positions or pause the bot before applying a preset")
+    updates = dict(preset["fields"])
+    updates["updated_at"] = utcnow().isoformat()
+    updates["active_preset"] = body.key
+    await db.bot_configs.update_one({"user_id": user.user_id}, {"$set": updates})
+    cfg = await _get_or_create_config(user.user_id)
+    return {"applied": body.key, "config": cfg.model_dump()}
 
 
 @api.post("/bot/start")
