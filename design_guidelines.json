@@ -1,0 +1,145 @@
+{
+  "project_name": "Automated Trend-Following Trading Bot Dashboard",
+  "theme": "dark",
+  "archetype": "Modified 4 (Swiss & High-Contrast) + 7 (Electric & Neon)",
+  "core_philosophy": "Professional trading terminal (Bloomberg meets modern SaaS). Emphasize trust, precision, transparency. Data-dense layout. No casino/DeFi degen aesthetic. STRICTLY NO performance targets/promises in UI.",
+  "design_system": {
+    "colors": {
+      "background": {
+        "base": "#0A0A0A",
+        "surface": "#121212",
+        "elevated": "#1E1E1E",
+        "overlay": "rgba(0, 0, 0, 0.7)"
+      },
+      "brand": {
+        "primary": "#00F0FF",
+        "secondary": "#0066FF"
+      },
+      "semantic": {
+        "success": "#10B981",
+        "danger": "#EF4444",
+        "warning": "#F59E0B",
+        "info": "#3B82F6"
+      },
+      "text": {
+        "primary": "#FFFFFF",
+        "secondary": "#A1A1AA",
+        "muted": "#52525B",
+        "inverse": "#000000"
+      },
+      "border": {
+        "default": "#27272A",
+        "active": "#00F0FF"
+      }
+    },
+    "typography": {
+      "fonts": {
+        "headings": "Outfit, sans-serif",
+        "body": "IBM Plex Sans, sans-serif",
+        "mono": "JetBrains Mono, monospace"
+      },
+      "scales": {
+        "h1": "text-4xl md:text-5xl tracking-tight font-medium",
+        "h2": "text-2xl md:text-3xl tracking-tight font-medium",
+        "h3": "text-xl font-medium",
+        "body": "text-sm md:text-base text-zinc-300",
+        "data_large": "text-2xl font-mono tracking-tight",
+        "data_small": "text-sm font-mono"
+      }
+    },
+    "spacing": {
+      "container": "p-6 md:p-8",
+      "section_gap": "gap-8 md:gap-12",
+      "grid_gap": "gap-4 md:gap-6",
+      "component_padding": "px-4 py-2"
+    },
+    "layout": {
+      "global": "min-h-screen bg-[#0A0A0A] text-white flex flex-col",
+      "dashboard_grid": "grid grid-cols-1 md:grid-cols-3 lg:grid-cols-4 gap-4 md:gap-6",
+      "alignment": "Optical alignment. Left-align dense data, right-align numeric table columns."
+    },
+    "surfaces": {
+      "cards": "bg-[#121212] border border-[#27272A] rounded-none",
+      "header": "bg-[#0A0A0A] border-b border-[#27272A] sticky top-0 z-50",
+      "modal": "bg-[#121212] border border-[#27272A] rounded-none shadow-2xl"
+    }
+  },
+  "components_strategy": {
+    "kill_switch": {
+      "style": "bg-red-500 hover:bg-red-600 text-white font-bold uppercase rounded-none px-6 py-2 transition-colors",
+      "placement": "Globally visible in the top Header at all times."
+    },
+    "buttons": {
+      "primary": "bg-[#00F0FF] hover:bg-[#00D0DD] text-black font-medium rounded-none",
+      "secondary": "bg-transparent border border-[#00F0FF] text-[#00F0FF] hover:bg-[#00F0FF]/10 rounded-none",
+      "outline": "border border-[#27272A] hover:border-[#00F0FF] text-white rounded-none"
+    },
+    "data_tables": {
+      "style": "w-full text-sm",
+      "headers": "text-zinc-400 font-normal uppercase tracking-wider border-b border-[#27272A] pb-2",
+      "rows": "border-b border-[#27272A]/50 hover:bg-[#1E1E1E] transition-colors",
+      "cells": "py-3 font-mono"
+    },
+    "charts": {
+      "equity_curve": "Recharts AreaChart. Stroke: #00F0FF, Fill: url(#cyan-gradient). Background: transparent.",
+      "tooltip": "bg-[#121212] border border-[#27272A] font-mono text-sm"
+    },
+    "forms": {
+      "inputs": "bg-[#0A0A0A] border border-[#27272A] focus:border-[#00F0FF] focus:ring-1 focus:ring-[#00F0FF] rounded-none text-white",
+      "labels": "text-zinc-400 text-sm mb-1 block"
+    }
+  },
+  "views_and_flows": {
+    "landing_login": {
+      "layout": "Centered card over dark abstract background.",
+      "features": "Google Sign-In button (white background, black text, prominent logo). Clean value proposition."
+    },
+    "onboarding_wizard": {
+      "layout": "Step-by-step isolated flow. Max width 2xl.",
+      "steps": ["Connect Hyperliquid (API Keys)", "Allocate USDC Budget", "Review & Confirm"]
+    },
+    "bot_configuration": {
+      "layout": "2-column grid. Settings on left, Real-time preview/summary on right.",
+      "settings": ["Max position size %", "Max concurrent positions", "Stop-loss %", "Take-profit %", "Total USDC deployed"]
+    },
+    "main_dashboard": {
+      "panels": [
+        {"name": "Holdings & Reserve", "span": "col-span-1"},
+        {"name": "PnL Summary", "span": "col-span-1"},
+        {"name": "Equity Curve", "span": "col-span-1 md:col-span-2 lg:col-span-2"},
+        {"name": "Trade Log", "span": "col-span-full"},
+        {"name": "Strategy Signals", "span": "col-span-full md:col-span-1"}
+      ]
+    }
+  },
+  "motion_and_accessibility": {
+    "animations": "Subtle and functional. Use framer-motion for tab switching (layoutId) and modal popups (fade/scale). NO bouncy effects.",
+    "hover_effects": "Slight brightness shift or border color change to #00F0FF.",
+    "accessibility": "Contrast ratios > 4.5:1. Focus rings on all inputs/buttons. ARIA labels on chart tooltips."
+  },
+  "media_and_assets": {
+    "icons_library": "lucide-react",
+    "images": [
+      {
+        "category": "landing_background",
+        "url": "https://images.unsplash.com/photo-1758073519996-6d3c63b4922c?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NDk1Nzl8MHwxfHNlYXJjaHwyfHxhYnN0cmFjdCUyMGRhcmslMjBuZXR3b3JrJTIwdGVjaG5vbG9neSUyMGN5YW58ZW58MHx8fHwxNzgzNDQ3MjY5fDA&ixlib=rb-4.1.0&q=85",
+        "description": "Abstract cyan data network. Apply opacity-20 and blend-screen over the #0A0A0A background for the login page."
+      }
+    ]
+  },
+  "testing_requirements": {
+    "data_testid_convention": "All interactive elements MUST have a data-testid attribute in kebab-case. Example: data-testid='kill-switch-btn', data-testid='google-login-btn', data-testid='nav-dashboard-link'."
+  },
+  "instructions_to_main_agent": [
+    "Read this JSON carefully. Strict adherence to the #00F0FF (Neon Cyan) accent on a dark #0A0A0A background is required.",
+    "Do NOT use rounded corners (`rounded-none` everywhere) to maintain the precise, algorithmic trading feel.",
+    "Ensure all monetary amounts explicitly show 'USDC' (e.g., '1,250.00 USDC').",
+    "Implement the UI using purely Tailwind classes and custom Shadcn components.",
+    "When customizing Shadcn components, strip out their default rounded corners and soft shadows.",
+    "The Paper Trading / Live Mode toggle should be a highly visible switch in the header.",
+    "DO NOT use generic placeholder text; use realistic crypto/trading data in paper trading mode.",
+    "All forms MUST use Shadcn Form components for accessibility and validation.",
+    "Do NOT add any speculative return targets (e.g., 'Make 5% Daily!'). UI must remain brutally objective.",
+    "CRITICAL: The codebase uses .js and .jsx files, NOT TypeScript. Do not create .ts or .tsx files. Write standard ES6+ React JavaScript."
+  ]
+}
