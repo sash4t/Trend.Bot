@@ -12,13 +12,16 @@ import time
 from typing import Dict, List
 from datetime import datetime, timezone, timedelta
 
-# Seed prices (approximate, USDC quote)
+# Seed prices (approximate, USDC quote) — all listed on Hyperliquid spot
 SEED = {
+    "HYPE": 28.0,
+    "PURR": 0.10,
+    "PENGU": 0.025,
+    "FARTCOIN": 0.85,
+    "POPCAT": 0.32,
     "BTC": 62000.0,
     "ETH": 3200.0,
     "SOL": 145.0,
-    "HYPE": 28.0,
-    "PURR": 0.35,
     "ARB": 0.85,
     "OP": 2.10,
     "MATIC": 0.65,
@@ -27,8 +30,10 @@ SEED = {
 }
 
 # Per-symbol drift/vol (annualised-ish, applied per-tick)
-DRIFT = {"BTC": 0.02, "ETH": 0.025, "SOL": 0.04, "HYPE": 0.06, "PURR": 0.08}
-VOL = {"BTC": 0.015, "ETH": 0.02, "SOL": 0.03, "HYPE": 0.05, "PURR": 0.07}
+DRIFT = {"HYPE": 0.06, "PURR": 0.08, "PENGU": 0.08, "FARTCOIN": 0.07, "POPCAT": 0.06,
+         "BTC": 0.02, "ETH": 0.025, "SOL": 0.04}
+VOL = {"HYPE": 0.05, "PURR": 0.07, "PENGU": 0.08, "FARTCOIN": 0.07, "POPCAT": 0.07,
+       "BTC": 0.015, "ETH": 0.02, "SOL": 0.03}
 
 # In-memory candle store (per symbol, 1m candles)
 _candles: Dict[str, List[Dict]] = {}

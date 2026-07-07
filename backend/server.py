@@ -274,13 +274,14 @@ async def kill_switch(user: User = Depends(get_current_user)):
             await db.paper_states.update_one({"user_id": user.user_id}, {"$inc": {"usdc_balance": proceeds}})
         else:
             try:
-                from hyperliquid_service import place_spot_market
+                from hyperliquid_service import place_spot_market, resolve_spot_name
                 creds = await db.hl_credentials.find_one({"user_id": user.user_id}, {"_id": 0})
                 if creds:
+                    network = creds.get("network", "mainnet")
+                    coin = resolve_spot_name(network, pos.symbol) or f"{pos.symbol}/USDC"
                     place_spot_market(
-                        creds["main_address"], creds["encrypted_agent_key"],
-                        creds.get("network", "mainnet"),
-                        f"{pos.symbol}/USDC", False, pos.qty
+                        creds["main_address"], creds["encrypted_agent_key"], network,
+                        coin, False, pos.qty
                     )
             except Exception as e:
                 log.warning("kill-switch live sell failed %s: %s", pos.symbol, e)
@@ -387,17 +388,46 @@ async def signals(user: User = Depends(get_current_user)):
     from indicators import evaluate_signal
     out = []
     cfg_dict = cfg.model_dump()
+    creds = None
+    if cfg.mode == "live":
+        creds = await db.hl_credentials.find_one({"user_id": user.user_id}, {"_id": 0})
     for sym in cfg.scanned_pairs:
-        candles = paper_market.get_candles(sym, 200)
+        candles = None
+        price = None
+        if cfg.mode == "live" and creds:
+            try:
+                from hyperliquid_service import get_live_candles, get_live_mids
+                network = creds.get("network", "mainnet")
+                candles = get_live_candles(network, sym, interval="1m", lookback_minutes=240)
+                mids = get_live_mids(network)
+                price = mids.get(sym.upper())
+            except Exception:
+                candles = None
+        if not candles or len(candles) < 60:
+            candles = paper_market.get_candles(sym, 200)
+        if price is None:
+            price = paper_market.get_price(sym)
         sig = evaluate_signal(candles, cfg_dict)
         out.append({
             "symbol": sym,
-            "price": paper_market.get_price(sym),
+            "price": price,
             "signal": sig["signal"],
             "reasons": sig["reasons"],
             "diagnostics": sig["diagnostics"],
+            "live_source": cfg.mode == "live" and creds is not None,
         })
     return out
+
+
+@api.get("/hl/pairs")
+async def list_hl_pairs(user: User = Depends(get_current_user), network: str = "mainnet"):
+    """Return the list of USDC-quoted spot base symbols currently listed on Hyperliquid."""
+    try:
+        from hyperliquid_service import _get_spot_name_map
+        m = _get_spot_name_map(network)
+        return {"network": network, "pairs": sorted(m.keys())}
+    except Exception as e:
+        return {"network": network, "pairs": [], "error": str(e)}
 
 
 # =============== BACKTEST ===============

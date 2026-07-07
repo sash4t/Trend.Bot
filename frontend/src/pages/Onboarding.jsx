@@ -5,6 +5,41 @@ import api from "@/lib/apiClient";
 import { TEST_IDS } from "@/constants/testIds";
 import { toast } from "sonner";
 
+function HLPairsHint({ network }) {
+  const [pairs, setPairs] = useState(null);
+  useEffect(() => {
+    let cancel = false;
+    api.get(`/hl/pairs?network=${network}`)
+       .then(({ data }) => { if (!cancel) setPairs(data.pairs || []); })
+       .catch(() => { if (!cancel) setPairs([]); });
+    return () => { cancel = true; };
+  }, [network]);
+  if (pairs == null) return null;
+  const preview = pairs.slice(0, 40);
+  return (
+    <div className="bg-[#121212] border border-[#27272A] p-6 text-sm text-zinc-400">
+      <div className="flex items-center justify-between mb-2">
+        <div className="font-heading text-white">Live Hyperliquid spot pairs</div>
+        <div className="text-xs text-zinc-500 font-mono uppercase tracking-widest">
+          {pairs.length} listed on {network}
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {preview.map((p) => (
+          <span key={p} className="text-xs px-2 py-1 border border-[#27272A] font-mono text-zinc-300">{p}</span>
+        ))}
+        {pairs.length > preview.length && (
+          <span className="text-xs px-2 py-1 text-zinc-500 font-mono">+{pairs.length - preview.length} more</span>
+        )}
+      </div>
+      <div className="mt-3 text-xs text-zinc-500">
+        Use these base symbols in the "scanned pairs" field on the Configuration page.
+      </div>
+    </div>
+  );
+}
+
+
 export default function Onboarding() {
   const nav = useNavigate();
   const [summary, setSummary] = useState(null);
@@ -120,6 +155,8 @@ export default function Onboarding() {
             <li>Kill switch liquidates all positions to USDC within seconds.</li>
           </ul>
         </div>
+
+        <HLPairsHint network={network} />
 
         <div className="flex gap-3">
           <button onClick={() => nav("/configuration")}

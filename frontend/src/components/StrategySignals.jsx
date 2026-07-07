@@ -9,7 +9,10 @@ export default function StrategySignals({ signals }) {
     <div data-testid={TEST_IDS.strategySignals} className="bg-[#121212] border border-[#27272A]">
       <div className="px-5 py-4 border-b border-[#27272A] flex items-center justify-between">
         <div className="font-heading text-lg">Signals</div>
-        <div className="text-xs text-zinc-500 font-mono uppercase tracking-widest">EMA · RSI · MACD · ATR</div>
+        <div className="text-xs text-zinc-500 font-mono uppercase tracking-widest flex items-center gap-2">
+          {signals?.[0]?.live_source && <span className="neon-text">● HL LIVE</span>}
+          EMA · RSI · MACD · ATR
+        </div>
       </div>
       <div className="divide-y divide-[#27272A]/60">
         {(signals || []).map((s) => (

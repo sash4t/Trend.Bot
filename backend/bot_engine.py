@@ -77,31 +77,43 @@ class BotEngine:
                 log.exception("Process user failed: %s", e)
 
     async def _get_prices(self, cfg: BotConfig) -> Dict[str, float]:
-        # Paper mode uses simulator; live uses HL mids
+        # Paper mode uses simulator; live uses HL mids (cached ~4s)
         if cfg.mode == "paper":
             return paper_market.all_prices(cfg.scanned_pairs)
-        # Live: use HL info mids
         try:
-            from hyperliquid.info import Info
-            from hyperliquid.utils import constants
+            from hyperliquid_service import get_live_mids
             creds = await self.db.hl_credentials.find_one({"user_id": cfg.user_id}, {"_id": 0})
-            url = constants.TESTNET_API_URL if creds and creds.get("network") == "testnet" else constants.MAINNET_API_URL
-            info = Info(url, skip_ws=True)
-            mids = info.all_mids()
-            # Hyperliquid spot symbols come as "@n" or explicit; try to match by prefix
+            network = (creds or {}).get("network", "mainnet")
+            live = get_live_mids(network)
             out = {}
+            missing = []
             for s in cfg.scanned_pairs:
-                # try direct
-                p = mids.get(f"{s}/USDC") or mids.get(s)
-                if p is not None:
-                    out[s] = float(p)
+                if s.upper() in live:
+                    out[s] = live[s.upper()]
+                else:
+                    missing.append(s)
+            if missing:
+                # Fill any missing symbol with paper simulator to avoid blocking the pulse
+                for s in missing:
+                    out[s] = paper_market.get_price(s)
             return out
         except Exception as e:
             log.warning("Live price fetch fallback to paper for %s: %s", cfg.user_id, e)
             return paper_market.all_prices(cfg.scanned_pairs)
 
     async def _get_candles(self, symbol: str, cfg: BotConfig) -> List[Dict]:
-        # For strategy signals use paper's per-minute candles (works for both modes for MVP)
+        # Live mode: fetch real Hyperliquid 1m candles (cached ~55s). Falls back to
+        # paper simulator on any failure/unknown symbol so the pulse never stalls.
+        if cfg.mode == "live":
+            try:
+                from hyperliquid_service import get_live_candles
+                creds = await self.db.hl_credentials.find_one({"user_id": cfg.user_id}, {"_id": 0})
+                network = (creds or {}).get("network", "mainnet")
+                live = get_live_candles(network, symbol, interval="1m", lookback_minutes=240)
+                if live and len(live) >= 60:
+                    return live
+            except Exception as e:
+                log.warning("live candles fetch failed for %s: %s", symbol, e)
         return paper_market.get_candles(symbol, limit=200)
 
     async def _paper_state(self, user_id: str) -> PaperState:
@@ -250,12 +262,12 @@ class BotEngine:
         # Paper: decrement paper cash. Live: place spot market buy.
         if cfg.mode == "live":
             try:
-                from hyperliquid_service import place_spot_market
+                from hyperliquid_service import place_spot_market, resolve_spot_name
                 creds = await self.db.hl_credentials.find_one({"user_id": cfg.user_id}, {"_id": 0})
                 if not creds:
                     await self._write_alert(cfg.user_id, "warning", f"Live entry aborted for {symbol}: no HL credentials")
                     return
-                coin = f"{symbol}/USDC"
+                coin = resolve_spot_name(creds.get("network", "mainnet"), symbol) or f"{symbol}/USDC"
                 res = place_spot_market(
                     creds["main_address"], creds["encrypted_agent_key"], creds.get("network", "mainnet"),
                     coin, True, qty
@@ -297,12 +309,13 @@ class BotEngine:
         proceeds = pos.qty * price
         if cfg.mode == "live":
             try:
-                from hyperliquid_service import place_spot_market
+                from hyperliquid_service import place_spot_market, resolve_spot_name
                 creds = await self.db.hl_credentials.find_one({"user_id": pos.user_id}, {"_id": 0})
                 if creds:
-                    coin = f"{pos.symbol}/USDC"
+                    network = creds.get("network", "mainnet")
+                    coin = resolve_spot_name(network, pos.symbol) or f"{pos.symbol}/USDC"
                     place_spot_market(
-                        creds["main_address"], creds["encrypted_agent_key"], creds.get("network", "mainnet"),
+                        creds["main_address"], creds["encrypted_agent_key"], network,
                         coin, False, pos.qty
                     )
             except Exception as e:
