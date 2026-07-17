@@ -306,10 +306,23 @@ def place_spot_market(
     size: float,
     slippage: float = 0.05,
 ) -> Dict:
-    """Place a spot market order. Coin format e.g. 'PURR/USDC' or '@N'."""
-    _, exchange = get_clients(main_address, encrypted_agent_key, network)
-    res = exchange.market_open(coin, is_buy, size, slippage=slippage)
-    return res
+    """Place a spot market order. Rounds size to the pair's szDecimals to avoid float_to_wire rounding errors."""
+    info, exchange = get_clients(main_address, encrypted_agent_key, network)
+    try:
+        meta = info.spot_meta()
+        universe = meta.get("universe", [])
+        tokens = meta.get("tokens", [])
+        pair = next((u for u in universe if u.get("name") == coin or f"@{u.get('index')}" == coin), None)
+        sz_dec = 4
+        if pair:
+            base_idx = pair["tokens"][0]
+            base_tok = next((t for t in tokens if t.get("index") == base_idx), None)
+            if base_tok and base_tok.get("szDecimals") is not None:
+                sz_dec = int(base_tok["szDecimals"])
+        size = float(f"{size:.{sz_dec}f}")
+    except Exception as e:
+        log.warning("szDecimals resolve failed for %s: %s", coin, e)
+    return exchange.market_open(coin, is_buy, size, slippage=slippage)
 
 
 def validate_credentials(main_address: str, agent_key: str, network: str) -> Dict:

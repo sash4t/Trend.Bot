@@ -1,0 +1,23 @@
+{
+  "summary": "Verified place_spot_market rounds size to the pair's szDecimals via monkeypatched stubs (info.spot_meta + exchange.market_open). Backend regression endpoints (/api/health, /api/auth/me, /api/bot/config) all return 200 with valid payloads after refreshing the seeded test session expiry.",
+  "tested_scope": ["backend", "auth", "integration"],
+  "passed": [
+    "Unit: place_spot_market truncates 50000.00000000001 -> 50000.0 for szDecimals=2 (call arg <= 2 decimals)",
+    "Unit: place_spot_market truncates 1.23456789 -> 1.23 for szDecimals=2",
+    "GET /api/health -> 200 {ok:true, pulse_seconds:5}",
+    "GET /api/auth/me with Bearer trendbot_test_session_abcd1234 -> 200 (user_trendbot_test)",
+    "GET /api/bot/config -> 200 with full config (mode=paper, allocated_usdc=1100.0)"
+  ],
+  "failed": [],
+  "action_items": [
+    "Note: seeded session token trendbot_test_session_abcd1234 had expired; refreshed expires_at to now+7d in Mongo so auth-gated endpoints could be tested. Consider adding a scripts helper to keep test session fresh."
+  ],
+  "success_rate": {"backend": "100%", "frontend": "skipped"},
+  "retest_needed": false,
+  "full_testing_deferred": true,
+  "mocked_apis_used": ["hyperliquid_service.get_clients monkeypatched to return stub Info (spot_meta) + stub Exchange (market_open)"],
+  "artifacts": {
+    "pytest_file": "/app/test_reports/pytest/test_place_spot_market_rounding.py",
+    "pytest_result": "2 passed"
+  }
+}
