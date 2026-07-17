@@ -340,7 +340,20 @@ async def kill_switch(user: User = Depends(get_current_user)):
 async def dashboard_summary(user: User = Depends(get_current_user)):
     cfg = await _get_or_create_config(user.user_id)
     open_docs = await db.positions.find({"user_id": user.user_id, "status": "open"}, {"_id": 0}).to_list(200)
-    prices = await self._get_prices_for_pairs(cfg, [p["symbol"] for p in open_docs] + cfg.scanned_pairs[:5])
+    # Use live HL mids for open positions when in live mode
+    syms = list(set([p["symbol"] for p in open_docs] + cfg.scanned_pairs[:5]))
+    prices = {}
+    if cfg.mode == "live":
+        try:
+            from hyperliquid_service import get_live_mids
+            creds = await db.hl_credentials.find_one({"user_id": user.user_id}, {"_id": 0})
+            net = (creds or {}).get("network", "mainnet")
+            live = get_live_mids(net)
+            for s in syms:
+                if s.upper() in live: prices[s] = live[s.upper()]
+        except Exception: pass
+    for s in syms:
+        if s not in prices: prices[s] = paper_market.get_price(s)
     holdings = []
     deployed = 0.0
     unrealized = 0.0
