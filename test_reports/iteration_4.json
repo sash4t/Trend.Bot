@@ -1,0 +1,25 @@
+{
+  "summary": "Backend-only smoke test of dashboard endpoints for the PnL live-mid fix. GET /api/dashboard/summary is fully broken (HTTP 500, NameError: name 'self' is not defined) in both paper and live paths — the endpoint never gets to run the new get_live_mids logic. Other dashboard endpoints (equity, trades, signals, alerts) still return 200.",
+  "tested_scope": ["backend"],
+  "passed": [
+    "GET /api/dashboard/equity -> 200 with Bearer trendbot_test_session_abcd1234",
+    "GET /api/dashboard/trades -> 200",
+    "GET /api/dashboard/signals -> 200",
+    "GET /api/dashboard/alerts -> 200"
+  ],
+  "failed": [
+    {
+      "area": "backend /api/dashboard/summary",
+      "issue": "HTTP 500 on every call (paper mode, empty holdings included). Root cause is a stray `self.` reference in a module-level function.",
+      "evidence": "server.py line 343: `prices = await self._get_prices_for_pairs(cfg, [p['symbol'] for p in open_docs] + cfg.scanned_pairs[:5])`. Traceback in /var/log/supervisor/backend.err.log: `NameError: name 'self' is not defined` at server.py:343. Reproduced via `curl -H 'Authorization: Bearer trendbot_test_session_abcd1234' https://hyperliquid-algo.preview.emergentagent.com/api/dashboard/summary` -> HTTP 500 'Internal Server Error'.",
+      "priority": "HIGH"
+    }
+  ],
+  "action_items": [
+    "Fix server.py:343 in dashboard_summary — remove the erroneous `self.` and call the intended helper directly. The function `_get_prices_for_pairs` does not appear to exist in server.py at all; implement it (or inline the logic) so that in mode=='live' it uses hyperliquid_service.get_live_mids for symbols in open_docs + a slice of scanned_pairs, and in paper mode falls back to the paper simulator prices (or entry_price). Ensure it returns a dict symbol->price and gracefully handles empty holdings without raising.",
+    "After the fix: retest the two-part scenario — (1) paper mode, no positions: expect 200, holdings=[], unrealized_pnl=0; (2) POST /api/bot/start, wait ~12s, GET summary twice ~5s apart and verify equity_usdc/unrealized_pnl are numeric and deployed_usdc reflects live prices."
+  ],
+  "success_rate": {"backend": "80% (4/5 dashboard endpoints)", "frontend": "not tested"},
+  "retest_needed": true,
+  "full_testing_deferred": true
+}
