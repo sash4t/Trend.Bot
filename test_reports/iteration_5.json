@@ -1,0 +1,53 @@
+{
+  "summary": "Backend-only verification of the ghost-position bug fix (P0). All 15 tests pass: 6 unit tests on hyperliquid_service.parse_order_result covering hard error/nested error/success/malformed/None/empty-statuses cases, and 9 endpoint tests covering /api/positions/reconcile (auth, paper mode, live-no-creds, 5-ghost happy path, idempotency) and /api/positions/{id}/close?force=true (force-close live position, idempotency 404) plus paper-mode regression (normal close, kill-switch). Test user state restored to paper mode with zero positions/trades/alerts after run.",
+  "tested_scope": ["backend"],
+  "test_stats": {"total": 15, "passed": 15, "failed": 0},
+  "passed_tests": [
+    "parse_order_result: hard error envelope (status=err)",
+    "parse_order_result: nested error in statuses ('Insufficient margin.')",
+    "parse_order_result: success filled shape (filled_sz=0.5, avg_px=100.0, oid=999)",
+    "parse_order_result: malformed string input returns filled=False, error set",
+    "parse_order_result: None input returns filled=False, error set",
+    "parse_order_result: ok status with empty statuses[] returns filled=False, error set",
+    "POST /api/positions/reconcile without Authorization header -> 401",
+    "POST /api/positions/reconcile in paper mode -> 200 checked=0 closed=0 note contains 'LIVE'",
+    "POST /api/positions/reconcile in live mode without hl_credentials -> 400 'credentials'",
+    "POST /api/positions/reconcile with 5 ghost positions (empty HL wallet 0xa61c…) -> 200 checked=5 closed=5 ghosts len=5; DB shows 5 closed with exit_reason='GHOST RECONCILED (not held on HL)' and realized_pnl_usdc=0.0; /api/dashboard/summary holdings=[]",
+    "POST /api/positions/reconcile idempotent with no open positions -> checked=0 closed=0 ghosts=[]",
+    "POST /api/positions/{id}/close?force=true (live mode, fake_key) -> 200 ok=true forced=true pnl=0 proceeds=0 symbol=HYPE; DB has status=closed, exit_reason='FORCE CLOSED (DB ONLY)'",
+    "POST /api/positions/{id}/close?force=true second call -> 404 'not found'",
+    "POST /api/positions/{id}/close (paper, no force) -> 200 forced!=true, exit_reason='MANUAL CLOSE', returns symbol/exit_price/realized_pnl_usdc/proceeds_usdc",
+    "POST /api/bot/kill-switch (paper) -> closes all open positions"
+  ],
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/tests/conftest.py",
+    "/app/tests/test_parse_order_result.py",
+    "/app/tests/test_reconcile_and_close.py",
+    "/app/test_reports/pytest/all.xml",
+    "/app/test_reports/pytest/parse_order_result.xml",
+    "/app/test_reports/pytest/reconcile_and_close.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py:461-466 bal_by_coin lookup uses coin.upper() but Hyperliquid spot balances often return coin names like 'HYPE' or 'PENGU' - verify that the coin field in b really matches DB symbol.upper() for all pairs (currently no test with a wallet holding some but not all coins; behavior against real balances is untested).",
+    "server.py:377-381 force branch: 'proceeds = 0.0' is set but the earlier line 369 computed proceeds using the mark price; if force is True the mark-price fetch on lines 356-367 still runs (harmless but wasteful) — minor.",
+    "hyperliquid_service.parse_order_result: 'resting' status leaves ok=True with filled=False - callers using parsed['filled'] correctly reject it, but parsed['ok'] semantics may confuse future consumers; add a doc note.",
+    "server.py:504-508 alert is inserted only when auto_close=True AND ghosts>0; if a user calls reconcile with auto_close=false there is no audit alert - consider always logging the discovery.",
+    "/app/backend/pytest.ini enforces '-n 2 --dist loadscope' and warns not to modify - but a shared-state test suite would race if two workers ran classes touching same user. This test file overrides to -n 0 explicitly at /app/tests/pytest.ini."
+  ],
+  "updated_files": [
+    "/app/tests/conftest.py (new)",
+    "/app/tests/test_parse_order_result.py (new)",
+    "/app/tests/test_reconcile_and_close.py (new)",
+    "/app/tests/pytest.ini (new - overrides parent's xdist with -n 0)"
+  ],
+  "success_rate": {"backend": "100% (15/15)", "frontend": "not tested (per request)"},
+  "test_credentials": "Bearer trendbot_test_session_abcd1234 (user_trendbot_test) — pre-seeded, verified working",
+  "seed_data_creation": "During test run: 5 open live-mode positions on HYPE/PENGU/FARTCOIN/POPCAT/PURR under user_trendbot_test paired with hl_credentials(main_address=0xa61c2c5b6e7e6bffa5e6ab2d9c5a3c8e4c9c2f8a, encrypted_agent_key='fake_key'). All test fixtures wipe positions/trade_log/alerts and revert bot_configs.mode to paper before and after each test. Final DB state verified clean: 0 positions, 0 trades, 0 alerts, mode='paper', hl_credentials=None.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Tests live under /app/tests (NOT /app/backend/tests — placing test files under /app/backend triggers uvicorn --reload watch and destabilizes the backend during the run). /app/tests/pytest.ini forces -n 0 (serial) because the whole suite shares one user_id. To rerun: `cd /app/tests && python -m pytest -v`. The 5-ghost happy-path test depends on the HL address 0xa61c2c5b6e7e6bffa5e6ab2d9c5a3c8e4c9c2f8a actually holding 0 of HYPE/PENGU/FARTCOIN/POPCAT/PURR on mainnet — if that address ever receives those coins, replace with any other verified-empty address. Frontend (HoldingsPanel reconcile button + amber banner) was NOT tested per the request.",
+  "rca_of_the_issue": "The ghost-position bug was already root-caused and fixed by the main agent before this run. RCA: HL SDK exchange.market_open() sometimes returns {'status':'ok'} at the outer envelope even when the actual order is rejected on-chain (nested response.data.statuses[0].error). Before the fix, bot_engine treated 'outer ok' as filled and wrote positions to MongoDB, creating rows that don't exist on the exchange. Fix verified end-to-end: (a) parse_order_result now correctly returns filled=False when either envelope-level or nested-level errors occur (6 unit tests pass), (b) reconcile endpoint successfully detects mismatch between DB positions and actual HL spot balances and force-closes ghosts (verified with 5 seeded positions vs empty HL wallet), (c) force=true close bypasses the exchange call and idempotently marks DB rows closed."
+}

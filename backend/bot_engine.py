@@ -274,7 +274,7 @@ class BotEngine:
         # Paper: decrement paper cash. Live: place spot market buy.
         if cfg.mode == "live":
             try:
-                from hyperliquid_service import place_spot_market, resolve_spot_name
+                from hyperliquid_service import place_spot_market, resolve_spot_name, parse_order_result
                 creds = await self.db.hl_credentials.find_one({"user_id": cfg.user_id}, {"_id": 0})
                 if not creds:
                     await self._write_alert(cfg.user_id, "warning", f"Live entry aborted for {symbol}: no HL credentials")
@@ -284,9 +284,27 @@ class BotEngine:
                     creds["main_address"], creds["encrypted_agent_key"], creds.get("network", "mainnet"),
                     coin, True, qty
                 )
-                if res.get("status") != "ok":
-                    await self._write_alert(cfg.user_id, "danger", f"Live buy {symbol} failed: {res}")
+                parsed = parse_order_result(res)
+                if not parsed["filled"]:
+                    err = parsed.get("error") or "no fill status returned"
+                    await self._write_alert(cfg.user_id, "danger", f"Live buy {symbol} rejected: {err}")
+                    # Auto-pause bot on wallet-authorization errors to avoid API spam
+                    if err and ("User or API Wallet" in err or "does not exist" in err):
+                        await self.db.bot_configs.update_one(
+                            {"user_id": cfg.user_id},
+                            {"$set": {"running": False, "updated_at": utcnow().isoformat()}},
+                        )
+                        await self._write_alert(
+                            cfg.user_id, "danger",
+                            "Bot auto-paused: your API Wallet is not approved on Hyperliquid. "
+                            "Go to https://app.hyperliquid.xyz → More → API and approve the agent wallet."
+                        )
                     return
+                # Use the actual fill data when available so DB reflects reality
+                if parsed["filled_sz"] > 0:
+                    qty = parsed["filled_sz"]
+                if parsed["avg_px"] > 0:
+                    price = parsed["avg_px"]
             except Exception as e:
                 await self._write_alert(cfg.user_id, "danger", f"Live buy exception {symbol}: {e}")
                 return
@@ -321,17 +339,31 @@ class BotEngine:
         proceeds = pos.qty * price
         if cfg.mode == "live":
             try:
-                from hyperliquid_service import place_spot_market, resolve_spot_name
+                from hyperliquid_service import place_spot_market, resolve_spot_name, parse_order_result
                 creds = await self.db.hl_credentials.find_one({"user_id": pos.user_id}, {"_id": 0})
                 if creds:
                     network = creds.get("network", "mainnet")
                     coin = resolve_spot_name(network, pos.symbol) or f"{pos.symbol}/USDC"
-                    place_spot_market(
+                    res = place_spot_market(
                         creds["main_address"], creds["encrypted_agent_key"], network,
                         coin, False, pos.qty
                     )
+                    parsed = parse_order_result(res)
+                    if not parsed["filled"]:
+                        # Leave position OPEN so we retry on next pulse; do not fabricate a close.
+                        err = parsed.get("error") or "no fill"
+                        await self._write_alert(
+                            pos.user_id, "danger",
+                            f"Live sell {pos.symbol} rejected ({err}). Position kept open; will retry."
+                        )
+                        return
+                    if parsed["avg_px"] > 0:
+                        price = parsed["avg_px"]
+                        proceeds = pos.qty * price
             except Exception as e:
-                await self._write_alert(pos.user_id, "danger", f"Live sell exception {pos.symbol}: {e}")
+                await self._write_alert(pos.user_id, "danger",
+                                        f"Live sell exception {pos.symbol}: {e}. Position kept open; will retry.")
+                return
         else:
             await self.db.paper_states.update_one(
                 {"user_id": pos.user_id}, {"$inc": {"usdc_balance": proceeds}}

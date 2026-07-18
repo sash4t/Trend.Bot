@@ -360,3 +360,56 @@ def validate_credentials(main_address: str, agent_key: str, network: str) -> Dic
         return {"ok": True, "agent_address": wallet.address, "balances": state.get("balances", [])}
     except Exception as e:
         return {"ok": False, "error": str(e)}
+
+
+def parse_order_result(res: Dict) -> Dict:
+    """Interpret the HL SDK's exchange.market_open() response.
+
+    HL responses come in multiple shapes:
+      - Hard error:      {'status': 'err', 'response': 'User or API Wallet ... does not exist.'}
+      - Nested error:    {'status': 'ok',  'response': {'type': 'order',
+                            'data': {'statuses': [{'error': 'Insufficient margin.'}]}}}
+      - Success (fill):  {'status': 'ok',  'response': {'type': 'order',
+                            'data': {'statuses': [{'filled': {'totalSz': '0.1', 'avgPx': '65000.0', 'oid': 123}}]}}}
+      - Success (rest):  {'status': 'ok',  'response': {'type': 'order',
+                            'data': {'statuses': [{'resting': {'oid': 456}}]}}}
+
+    Returns: {ok: bool, filled: bool, error: Optional[str], filled_sz, avg_px, oid, raw}.
+    """
+    out = {"ok": False, "filled": False, "error": None, "filled_sz": 0.0,
+           "avg_px": 0.0, "oid": None, "raw": res}
+    if not isinstance(res, dict):
+        out["error"] = f"Unexpected response type: {type(res).__name__}"
+        return out
+    if res.get("status") != "ok":
+        out["error"] = str(res.get("response") or res.get("error") or res)
+        return out
+    resp = res.get("response") or {}
+    statuses = ((resp.get("data") or {}).get("statuses")) or []
+    if not statuses:
+        out["error"] = f"Order response missing statuses: {resp}"
+        return out
+    # Aggregate all statuses; treat as failure if ANY errored (single-order market_open normally has one)
+    errs = []
+    for st in statuses:
+        if not isinstance(st, dict):
+            continue
+        if "error" in st:
+            errs.append(str(st["error"]))
+        elif "filled" in st:
+            f = st["filled"] or {}
+            try:
+                out["filled_sz"] += float(f.get("totalSz") or 0)
+                out["avg_px"] = float(f.get("avgPx") or 0)
+                out["oid"] = f.get("oid")
+                out["filled"] = True
+            except (TypeError, ValueError):
+                pass
+        elif "resting" in st:
+            # Order accepted but not filled — for market orders this shouldn't happen but treat as pending
+            out["oid"] = (st["resting"] or {}).get("oid")
+    if errs:
+        out["error"] = "; ".join(errs)
+        return out
+    out["ok"] = out["filled"] or out["oid"] is not None
+    return out
