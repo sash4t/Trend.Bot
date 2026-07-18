@@ -5,6 +5,7 @@ import api from "@/lib/apiClient";
 import { TEST_IDS } from "@/constants/testIds";
 import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
+import WalletBalance from "@/components/WalletBalance";
 
 const linkBase = "px-3 py-2 text-xs uppercase tracking-widest font-mono transition-colors";
 const linkActive = "text-[#00F0FF] border-b-2 border-[#00F0FF]";
@@ -68,6 +69,7 @@ export default function Header({ summary, refresh }) {
           <NavLink data-testid={TEST_IDS.navBacktest} to="/backtest" className={({isActive}) => `${linkBase} ${isActive ? linkActive : linkIdle}`}>Backtest</NavLink>
         </div>
         <div className="ml-auto flex items-center gap-3">
+          <WalletBalance variant="compact" />
           <button
             data-testid={TEST_IDS.modeToggle}
             onClick={toggleMode} disabled={busy}

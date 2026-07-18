@@ -23,7 +23,7 @@ from models import (  # noqa: E402
 )
 from security import encrypt  # noqa: E402
 from bot_engine import BotEngine, run_backtest  # noqa: E402
-from hyperliquid_service import validate_credentials, get_spot_balances, get_trending, ensure_ws  # noqa: E402
+from hyperliquid_service import validate_credentials, get_spot_balances, get_spot_balances_cached, get_trending, ensure_ws, get_live_mids  # noqa: E402
 import paper_market  # noqa: E402
 from presets import list_presets, get_preset  # noqa: E402
 
@@ -335,6 +335,81 @@ async def kill_switch(user: User = Depends(get_current_user)):
     return {"closed": closed}
 
 
+@api.post("/positions/{position_id}/close")
+async def close_position(position_id: str, user: User = Depends(get_current_user)):
+    """Manually close a single open position at market price."""
+    cfg = await _get_or_create_config(user.user_id)
+    p = await db.positions.find_one(
+        {"id": position_id, "user_id": user.user_id, "status": "open"}, {"_id": 0}
+    )
+    if not p:
+        raise HTTPException(status_code=404, detail="Open position not found")
+
+    from models import Position as PosModel
+    pos = PosModel(**p)
+
+    # Resolve mark price
+    price = None
+    if cfg.mode == "live":
+        try:
+            creds = await db.hl_credentials.find_one({"user_id": user.user_id}, {"_id": 0})
+            net = (creds or {}).get("network", "mainnet")
+            mids = get_live_mids(net)
+            price = mids.get(pos.symbol.upper())
+        except Exception:
+            price = None
+    if price is None:
+        price = paper_market.get_price(pos.symbol) or pos.entry_price
+
+    proceeds = pos.qty * price
+    if cfg.mode == "paper":
+        await db.paper_states.update_one(
+            {"user_id": user.user_id},
+            {"$inc": {"usdc_balance": proceeds},
+             "$set": {"updated_at": utcnow().isoformat()}},
+        )
+    else:
+        try:
+            from hyperliquid_service import place_spot_market, resolve_spot_name
+            creds = await db.hl_credentials.find_one({"user_id": user.user_id}, {"_id": 0})
+            if not creds:
+                raise HTTPException(status_code=400, detail="No Hyperliquid credentials configured")
+            network = creds.get("network", "mainnet")
+            coin = resolve_spot_name(network, pos.symbol) or f"{pos.symbol}/USDC"
+            place_spot_market(
+                creds["main_address"], creds["encrypted_agent_key"], network,
+                coin, False, pos.qty
+            )
+        except HTTPException:
+            raise
+        except Exception as e:
+            log.warning("manual close live sell failed %s: %s", pos.symbol, e)
+            raise HTTPException(status_code=502, detail=f"Live sell failed: {e}")
+
+    pnl = (price - pos.entry_price) * pos.qty
+    await db.positions.update_one(
+        {"id": pos.id},
+        {"$set": {"status": "closed", "exit_price": price,
+                  "exit_time": utcnow().isoformat(),
+                  "exit_reason": "MANUAL CLOSE",
+                  "realized_pnl_usdc": pnl}},
+    )
+    await db.trade_log.insert_one({
+        "id": new_id("trd_"), "user_id": user.user_id, "symbol": pos.symbol,
+        "side": "SELL", "qty": pos.qty, "price": price,
+        "usdc_value": proceeds, "reason": "MANUAL CLOSE",
+        "mode": cfg.mode, "timestamp": utcnow().isoformat(),
+    })
+    await db.alerts.insert_one({
+        "id": new_id("alt_"), "user_id": user.user_id,
+        "level": "success" if pnl >= 0 else "warning",
+        "message": f"Manually closed {pos.symbol}: {pnl:+.2f} USDC @ {price:.4f}",
+        "timestamp": utcnow().isoformat(),
+    })
+    return {"ok": True, "symbol": pos.symbol, "exit_price": price,
+            "realized_pnl_usdc": round(pnl, 2), "proceeds_usdc": round(proceeds, 2)}
+
+
 # =============== DASHBOARD DATA ===============
 @api.get("/dashboard/summary")
 async def dashboard_summary(user: User = Depends(get_current_user)):
@@ -493,6 +568,59 @@ async def list_hl_pairs(user: User = Depends(get_current_user), network: str = "
 @api.get("/hl/trending")
 async def hl_trending(user: User = Depends(get_current_user), network: str = "mainnet", top: int = 15):
     return {"network": network, "trending": get_trending(network, top)}
+
+
+@api.get("/hl/balance")
+async def hl_balance(user: User = Depends(get_current_user)):
+    """Return the live Hyperliquid spot balances for the connected wallet.
+
+    Response:
+      { connected, network, main_address, usdc, total_value_usdc, balances: [{coin, total, hold, mark_price, usdc_value}] }
+    """
+    creds = await db.hl_credentials.find_one({"user_id": user.user_id}, {"_id": 0})
+    if not creds:
+        return {"connected": False, "network": None, "main_address": None,
+                "usdc": 0.0, "total_value_usdc": 0.0, "balances": []}
+    network = creds.get("network", "mainnet")
+    main_address = creds["main_address"]
+    raw = get_spot_balances_cached(main_address, network)
+    mids = {}
+    try:
+        mids = get_live_mids(network)
+    except Exception:
+        mids = {}
+    usdc = 0.0
+    total_value = 0.0
+    out = []
+    for b in raw:
+        try:
+            coin = b.get("coin") or ""
+            total = float(b.get("total") or 0)
+            hold = float(b.get("hold") or 0)
+        except (TypeError, ValueError):
+            continue
+        if total <= 0:
+            continue
+        if coin.upper() == "USDC":
+            usdc = total
+            total_value += total
+            out.append({"coin": coin, "total": total, "hold": hold,
+                        "mark_price": 1.0, "usdc_value": total})
+            continue
+        mark = mids.get(coin.upper()) or 0.0
+        val = total * mark if mark else 0.0
+        total_value += val
+        out.append({"coin": coin, "total": total, "hold": hold,
+                    "mark_price": mark, "usdc_value": val})
+    out.sort(key=lambda r: r["usdc_value"], reverse=True)
+    return {
+        "connected": True,
+        "network": network,
+        "main_address": main_address,
+        "usdc": round(usdc, 2),
+        "total_value_usdc": round(total_value, 2),
+        "balances": out,
+    }
 
 
 class TopupIn(BaseModel):

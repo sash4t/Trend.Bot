@@ -8,6 +8,7 @@ import StrategySignals from "@/components/StrategySignals";
 import AlertsPanel from "@/components/AlertsPanel";
 import TrendingPanel from "@/components/TrendingPanel";
 import TopupWidget from "@/components/TopupWidget";
+import WalletBalance from "@/components/WalletBalance";
 import api from "@/lib/apiClient";
 
 export default function Dashboard() {
@@ -63,12 +64,13 @@ export default function Dashboard() {
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="lg:col-span-2"><EquityChart points={equity} /></div>
           <div className="space-y-6">
+            <WalletBalance variant="card" />
             <TopupWidget summary={summary} refresh={load} />
             <StrategySignals signals={signals} />
           </div>
         </div>
 
-        <HoldingsPanel summary={summary} />
+        <HoldingsPanel summary={summary} refresh={load} />
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="lg:col-span-2"><TradeLog trades={trades} /></div>

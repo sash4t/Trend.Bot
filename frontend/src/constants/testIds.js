@@ -25,4 +25,7 @@ export const TEST_IDS = {
   tradeLog: "trade-log",
   strategySignals: "strategy-signals",
   alertsPanel: "alerts-panel",
+  walletBalance: "wallet-balance",
+  walletBalanceHeader: "wallet-balance-header",
+  walletBalanceDetails: "wallet-balance-details",
 };

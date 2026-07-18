@@ -11,7 +11,7 @@
     {
       "area": "backend /api/dashboard/summary",
       "issue": "HTTP 500 on every call (paper mode, empty holdings included). Root cause is a stray `self.` reference in a module-level function.",
-      "evidence": "server.py line 343: `prices = await self._get_prices_for_pairs(cfg, [p['symbol'] for p in open_docs] + cfg.scanned_pairs[:5])`. Traceback in /var/log/supervisor/backend.err.log: `NameError: name 'self' is not defined` at server.py:343. Reproduced via `curl -H 'Authorization: Bearer trendbot_test_session_abcd1234' https://hyperliquid-algo.preview.emergentagent.com/api/dashboard/summary` -> HTTP 500 'Internal Server Error'.",
+      "evidence": "server.py line 343: `prices = await self._get_prices_for_pairs(cfg, [p['symbol'] for p in open_docs] + cfg.scanned_pairs[:5])`. Traceback in /var/log/supervisor/backend.err.log: `NameError: name 'self' is not defined` at server.py:343. Reproduced via `curl -H 'Authorization: Bearer trendbot_test_session_abcd1234' https://momentum-bot-2.preview.emergentagent.com/api/dashboard/summary` -> HTTP 500 'Internal Server Error'.",
       "priority": "HIGH"
     }
   ],

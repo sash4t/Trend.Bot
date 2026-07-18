@@ -1,0 +1,171 @@
+<analysis>**original_problem_statement**: 
+Build a web application that runs an automated trend-following momentum trading bot on Hyperliquid spot markets. The bot connects to a user's Hyperliquid account via API/agent-wallet credentials and trades based on user-configured risk limits and technical indicators (EMA/RSI/MACD) using a strictly USDC-allocated budget. Product requirements include a clean, dark mode with neon cyan highlights, mobile responsiveness, Emergent Google login, paper/live trading modes, strategy presets, and full dashboard analytics (PnL, equity curve, active holdings, kill switch).
+
+**User's preferred language**: English
+*(Note for next agent: You MUST respond in English)*
+
+**what currently exists?**: 
+A fully functional MVP full-stack application (React + FastAPI + MongoDB). The bot engine reliably runs as a background task, scanning all 291 mainnet Hyperliquid spot pairs using live 1m candles. The frontend includes Google Auth, Onboarding (for HL agent-wallet credentials), Configuration (strategy presets, risk caps), and a real-time Dashboard featuring WebSocket price streaming, PnL tracking, a Trending widget, and a DCA top-up flow.
+
+**Last working item**: 
+- **Last item agent was working**: Planning fixes for three user requests made right as the context window budget exhausted: 1) Paper mode PnL not updating in real-time, 2) Displaying live wallet balance everywhere, 3) Hyperliquid live-buy failure due to an unapproved API agent wallet ().
+- **Status**: NOT STARTED
+- **Agent Testing Done**: N/A
+- **Which testing method agent to use?**: Both frontend and backend testing agents, along with manual curl/UI screenshot validation.
+- **User Testing Done**: N
+
+**All Pending/In progress Issue list**:
+- **Issue 1: Live buy fails with 'User or API Wallet does not exist'** (P0)
+   - **Attempted fixes**: None. Identified cause: the user's provided agent-wallet private key has not been approved by their main wallet on-chain via Hyperliquid UI.
+   - **Next debug checklist**:  -> . Implement a check to verify if the agent is actually authorized for the main address (e.g., query referral state or attempt a dust-invalid order to get a specific authorization error). If unauthorized, return a clear error prompting the user to approve the API wallet on the Hyperliquid dApp. Also, catch this error in  during  and auto-pause the bot to prevent log flooding.
+   - **Why fix this issue and what will be achieved with the fix?**: Prevents the bot from failing silently or continuously looping failed live orders. Improves UX by guiding the user to complete the required on-chain approval step.
+   - **Status**: NOT STARTED
+   - **Is recurring issue?**: N
+   - **Should Test frontend/backend/both after fix?**: Both
+   - **Blocked on other issue**: None
+
+- **Issue 2: PnL is not updating in real-time in paper mode** (P1)
+   - **Attempted fixes**: None. Identified cause: Paper simulator prices only tick forward when the bot pulse runs.  fetches prices without advancing the paper simulation, so mark price remains equal to entry price.
+   - **Next debug checklist**:  -> . Before the fallback loop for paper prices, call  to advance simulated prices on every dashboard request.
+   - **Why fix this issue and what will be achieved with the fix?**: Ensures the equity curve and PnL widgets reflect live market movement during paper simulation, confirming to users that the system is active.
+   - **Status**: NOT STARTED
+   - **Is recurring issue?**: N
+   - **Should Test frontend/backend/both after fix?**: Backend testing via curl, then frontend screenshot.
+   - **Blocked on other issue**: None
+
+**In progress Task List**:
+*(None active, blocked tasks converted to issues/upcoming tasks above)*
+
+**Upcoming and Future Tasks**:
+- **Task 1: Live Wallet Balance Display** (P1)
+   - **Where to resume**: Add  in . Add  in . Create  component in React and add it to , Onboarding, and Dashboard PnL row.
+   - **What will be achieved with this?**: Real-time cross-app visibility into the user's actual Hyperliquid wallet USDC balance vs. the bot's allocated budget.
+   - **Status**: NOT STARTED
+   - **Should Test frontend/backend/both after fix?**: Both
+   - **Blocked on something**: None
+
+- **Task 2: Reduce dust order minimums per pair** (P2)
+   - **Where to resume**:  and 
+   - **What will be achieved with this?**: Ensure position sizing strictly respects  minimums and avoids API rejections for tiny trades.
+   - **Status**: NOT STARTED
+   - **Should Test frontend/backend/both after fix?**: Backend
+   - **Blocked on something**: None
+
+**Completed work in this session**:
+- Implemented core FAST API / React full-stack structure.
+- Developed Bot Engine with EMA, RSI, MACD logic (, ).
+- Integrated Hyperliquid API () for live candles, spot meta, and order execution.
+- Added Strategy Presets (, ).
+- Added WebSocket streaming for live sub-second mids (, ).
+- Built real-time Dashboard with PnL, equity curve, Trending widget, and DCA top-up (, ).
+- Upgraded bot to scan all 291 HL mainnet pairs.
+- Fixed  decimal rounding bug in .
+- Performed initial mobile optimization for PnL cards and Header.
+
+**Earlier issues found/mentioned but not fixed**:
+- **Issue 1: Code Review Refactoring Flags**
+   - **Debug checklist**: Insecure Token Storage (tokens in localStorage instead of httpOnly cookies), Excessive complexity in  () and , array indices used as React keys in .
+   - **Why to solve this issue and what will be achieved with this?**: Improves security, maintainability, and React rendering reliability.
+   - **Should Test frontend/backend/both after fix**: Both
+   - **Is recurring issue?**: N
+
+**Known issue recurrence from previous fork**:
+- Issue recurrence in previous fork: N/A (Initial run)
+- Recurrence count: 0
+- Status: N/A
+
+**Code Architecture**:
+
+
+**Key Technical Concepts**: 
+React JS, FastAPI, MongoDB (Motor), Hyperliquid Python SDK, WebSocket Data Streaming, Technical Indicators (EMA/RSI/MACD), Emergent Google Authentication, Tailwind CSS (Neon Cyberpunk UI).
+
+**key DB schema**:
+- : {user_id, email, name, picture, created_at}
+- : {user_id, main_address, encrypted_agent_key, network, updated_at}
+- : {user_id, allocated_usdc, active_preset, max_pos_pct, max_open_positions, stop_loss_pct, ...}
+- : {user_id, mode, symbol, side, qty, entry_price, exit_price, pnl_usdc, status, ...}
+
+**changes in tech stack**: 
+- Integrated , , , and .
+
+**All files of reference**: 
+- : Contains API interaction logic. Needs update for unapproved agent wallet validation.
+- : Core trading logic. Needs update for handling unapproved agent API errors gracefully without spamming logs.
+- : Needs update for  paper mode fix and .
+- : Needs UI handling for specific Unapproved Wallet user instructions.
+
+**Areas that need refactoring**: 
+-   function is highly nested and complex.
+- Client token storage relies on  instead of strictly  cookies.
+
+**key api endpoints**: 
+- 
+-  (GET/PUT)
+-  and 
+- 
+- 
+- 
+- 
+- 
+
+**Critical Info for New Agent**: 
+- The previous agent successfully implemented heavy functionalities but ran completely out of context tokens at the very end. The final three user bugs/requests (Live API wallet rejection, Paper PnL real-time tracking, Live Wallet balance display) were diagnosed and theoretically planned but **NO code changes were made for them**.
+- **Important**: Hyperliquid API requires the agent-wallet to be explicitly *approved on-chain* by the user's main wallet. Just validating the private key math isn't enough; you must test the authorization status.
+- The backend bot engine runs autonomously as an async background task launched via FastAPI  in . 
+- Use  aggressively to execute file writes and commands efficiently.
+
+**documents and test reports created in this job**: 
+- 
+- 
+- 
+- 
+- 
+- 
+- 
+
+**Last 10 User Messages and any pending HUMAN messages**:
+1. *User*: optimize for mobile view (Completed)
+2. *User*: the scanned pairs should be all the pairs, always (Completed)
+3. *User*: Getting an 'float_to_wire causes rounding when switching to live mode, fix. (Completed)
+4. *User*: the PnL USDC on the dashboard isnt working, make it live (Completed)
+5. *User*: the pnl isnt updating in real time, fix it (Pending - context budget exhausted)
+6. *User*: make it so it reads my wallet balance and displays it in real time everywhere (Pending - context budget exhausted)
+7. *User*: Live buy ATEHUN failed: {'status': 'err', 'response': 'User or API Wallet ... does not exist.'} fix this! (Pending - context budget exhausted)
+
+**Project Health Check**:
+- Broken: 
+  - Live mode buying fails silently if the provided agent-wallet is unapproved on-chain.
+  - Paper mode PnL tracking is static between bot pulses.
+- Mocked: 
+  - Paper mode uses a simulated matching engine ().
+
+**3rd Party Integrations**:
+- Emergent-managed Google Auth (Authentication) — requires Emergent Integrations Playbook
+- Hyperliquid Python SDK (Trading/Exchange API) — requires User-provided Agent API credentials
+
+**Testing status**:
+- Testing agent used after significant changes: YES (iterations 1-4)
+- Troubleshoot agent used after agent stuck in loop: NO
+- Test files created: , , , 
+- Known regressions: None
+
+**Credentials to test flow**:
+- Read . (Currently:  / ).
+- Frontend preview: Use  environment variable for all API calls.
+
+**What agent forgot to execute**:
+The agent exhausted its context budget and did not execute the final three user requests:
+1. Fix for live order rejection () and proper agent-wallet validation during Onboarding.
+2. Fix for Paper Mode PnL not ticking in real-time between bot pulses.
+3. Adding a universal live wallet balance display component reading directly from Hyperliquid.
+
+**Debugging checklist for current issue**
+    Issue: Live buy fails with 'User or API Wallet does not exist' and logs are flooded
+
+    Frontend files to check: 
+    -  (Add clear UI state to guide users to Approve API Wallet on the Hyperliquid site if validation fails)
+  
+    Backend files to check:
+    -  ->  (Must check on-chain API authorization, not just address format)
+    -  ->  (Catch this specific error, send a persistent alert, and auto-pause the bot to prevent API spam)</analysis>

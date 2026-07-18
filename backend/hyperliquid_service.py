@@ -297,6 +297,32 @@ def get_spot_balances(main_address: str, encrypted_agent_key: str, network: str)
         return []
 
 
+# ------ Public spot balances cache (no auth needed; spot_user_state is public) ------
+_balances_cache: Dict[Tuple[str, str], Tuple[float, List[Dict]]] = {}
+_BALANCES_TTL = 8  # seconds
+
+
+def get_spot_balances_cached(main_address: str, network: str) -> List[Dict]:
+    """Fetch spot balances for a wallet address. TTL-cached to avoid API hammering.
+    Returns list of {coin, hold, total, entryNtl} dicts. No agent key required."""
+    if not main_address:
+        return []
+    key = (network, main_address.lower())
+    now = time.time()
+    cached = _balances_cache.get(key)
+    if cached and now - cached[0] < _BALANCES_TTL:
+        return cached[1]
+    try:
+        info = _get_info(network)
+        state = info.spot_user_state(main_address)
+        balances = state.get("balances", []) or []
+        _balances_cache[key] = (now, balances)
+        return balances
+    except Exception as e:
+        log.warning("HL spot balances (public) fetch failed for %s: %s", main_address, e)
+        return cached[1] if cached else []
+
+
 def place_spot_market(
     main_address: str,
     encrypted_agent_key: str,

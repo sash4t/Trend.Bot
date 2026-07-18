@@ -4,6 +4,7 @@ import Header from "@/components/Header";
 import api from "@/lib/apiClient";
 import { TEST_IDS } from "@/constants/testIds";
 import { toast } from "sonner";
+import WalletBalance from "@/components/WalletBalance";
 
 function HLPairsHint({ network }) {
   const [pairs, setPairs] = useState(null);
@@ -155,6 +156,8 @@ export default function Onboarding() {
             <li>Kill switch liquidates all positions to USDC within seconds.</li>
           </ul>
         </div>
+
+        <WalletBalance variant="card" />
 
         <HLPairsHint network={network} />
 
