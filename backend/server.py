@@ -445,9 +445,9 @@ async def dashboard_summary(user: User = Depends(get_current_user)):
             "stop_loss": p["stop_loss"], "take_profit": p.get("take_profit"),
             "entry_reason": p.get("entry_reason", ""),
         })
-    # realized pnl total
+    # realized pnl total (excludes archived resets)
     agg = await db.positions.aggregate([
-        {"$match": {"user_id": user.user_id, "status": "closed"}},
+        {"$match": {"user_id": user.user_id, "status": "closed", "archived": {"$ne": True}}},
         {"$group": {"_id": None, "total": {"$sum": "$realized_pnl_usdc"}}}
     ]).to_list(1)
     realized = agg[0]["total"] if agg else 0.0
@@ -489,6 +489,28 @@ async def equity_curve(user: User = Depends(get_current_user), limit: int = 500)
 async def trades(user: User = Depends(get_current_user), limit: int = 100):
     docs = await db.trade_log.find({"user_id": user.user_id}, {"_id": 0}).sort("timestamp", -1).to_list(limit)
     return docs
+
+
+@api.post("/dashboard/reset-realized-pnl")
+async def reset_realized_pnl(user: User = Depends(get_current_user)):
+    """Archive all closed positions and reset the equity curve baseline.
+
+    - Realized PnL aggregate excludes archived docs, so this zeroes the counter.
+    - Trade log is preserved (audit trail).
+    - Open positions are untouched.
+    """
+    now_iso = utcnow().isoformat()
+    res = await db.positions.update_many(
+        {"user_id": user.user_id, "status": "closed", "archived": {"$ne": True}},
+        {"$set": {"archived": True, "archived_at": now_iso}},
+    )
+    await db.equity_curve.delete_many({"user_id": user.user_id})
+    await db.alerts.insert_one({
+        "id": new_id("alt_"), "user_id": user.user_id, "level": "warning",
+        "message": f"Realized PnL reset · {res.modified_count} closed position(s) archived",
+        "timestamp": now_iso,
+    })
+    return {"ok": True, "archived": res.modified_count}
 
 
 @api.get("/dashboard/alerts")
