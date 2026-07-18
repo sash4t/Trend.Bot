@@ -24,6 +24,15 @@ Web app that runs an automated trend-following momentum trading bot on Hyperliqu
 - Kill Switch: closes all open positions to USDC (paper: virtual cash back; live: HL market sell), pauses bot, logs danger alert
 - Backtest: synthetic historical 1h candles over configurable days, reports end_equity, total_return_pct, max_drawdown_pct, max_losing_streak, trades count + last 50 details
 
+## Implemented — Feb 18, 2026 (this session)
+- **Live wallet balance**: `get_spot_balances_cached()` + `GET /api/hl/balance` returns USDC + per-token value with live mids; new `WalletBalance` component (compact pill in Header + card in Onboarding & Dashboard) auto-refreshes every 10s.
+- **Manual close per position**: `POST /api/positions/{id}/close` — closes a single position at market with confirmation. Added Action column with per-row Close button in Holdings panel.
+- **Reset Realized PnL**: `POST /api/dashboard/reset-realized-pnl` archives closed positions (aggregate excludes archived) and clears equity curve. Small reset icon in Realized PnL card.
+- **UI polish**: replaced verbose dashboard subtitle with a compact status strip w/ animated `.live-dot` CSS pulse. Removed footer disclaimer, redundant "USDC" suffixes, wordy top-up copy. New `.card` / `.card-hl` utility classes with hover glow. Rebalanced grid (Equity 2col | Wallet+Topup stack; Signals+Trending side by side; Trade Log+Alerts side by side). Clean ASCII empty states ("— no signal —", "— all quiet —"). Equity delta badge in chart header.
+- **Ghost-position bug fix (P0)**: `parse_order_result()` helper in `hyperliquid_service.py` properly parses HL's nested `response.data.statuses[]` — the outer `{status:'ok'}` was masking inner errors and creating positions in DB that didn't exist on HL. `_open_position` now only writes to DB on real fills and auto-pauses the bot on "User or API Wallet does not exist" errors. `_close_position` keeps position OPEN on sell failure (bot retries).
+- **Reconciliation**: `POST /api/positions/reconcile` — checks each open position against real HL spot balances; auto-force-closes ghosts (< 5% of expected qty held). `POST /api/positions/{id}/close?force=true` for DB-only close bypassing HL sell. Holdings panel shows amber warning banner + "Reconcile w/ HL" button in live mode.
+- **Testing**: 15/15 backend tests pass (`/app/tests/`), verified by testing_agent_v3_fork iteration 5.
+
 ## Test Credentials
 See `/app/memory/test_credentials.md`. Seeded MongoDB user `trendbot-test@example.com` with session token `trendbot_test_session_abcd1234`.
 
