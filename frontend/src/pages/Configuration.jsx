@@ -147,6 +147,18 @@ export default function Configuration() {
           <Row label="Time-based flat exit (hours)" hint="Close if flat/unprofitable this long.">
             <NumInput value={cfg.time_exit_hours} onChange={(v) => set("time_exit_hours", v)} min={1} />
           </Row>
+          <Row
+            label="Min 24h volume filter (USDC)"
+            hint="Skip pairs with less than this daily HL volume. Prevents rejected orders on thin books. 0 = disabled. Try 1000000 (1M USDC) for majors-only."
+          >
+            <NumInput
+              value={cfg.min_24h_volume_usdc}
+              onChange={(v) => set("min_24h_volume_usdc", v)}
+              step={100000}
+              min={0}
+              testId="cfg-min-24h-volume"
+            />
+          </Row>
         </div>
 
         <div className="bg-[#121212] border border-[#27272A] p-6">

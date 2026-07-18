@@ -75,6 +75,7 @@ class BotConfig(BaseModel):
     atr_period: int = 14
     atr_min: float = 0.05                    # min ATR% to avoid flat
     time_exit_hours: int = 48
+    min_24h_volume_usdc: float = 0.0         # skip pairs with 24h HL volume below this (0 = disabled)
     scanned_pairs: List[str] = Field(default_factory=lambda: ["HYPE", "PURR", "PENGU", "FARTCOIN", "POPCAT"])
     active_preset: Optional[str] = None      # 'conservative' | 'moderate' | 'aggressive'
     mode: str = "paper"                     # paper | live

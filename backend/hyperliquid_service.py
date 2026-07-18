@@ -237,10 +237,23 @@ _TRENDING_TTL = 60  # 1 minute
 
 
 def get_trending(network: str, top: int = 20) -> List[Dict]:
+    _refresh_trending(network)
+    return _trending_cache.get(network, (0, []))[1][:top]
+
+
+def get_volume_map(network: str) -> Dict[str, float]:
+    """Return { symbol_upper: dayNtlVlm_usdc } for every HL spot pair (full universe, not just top N).
+    Uses the same 60s TTL cache as get_trending()."""
+    _refresh_trending(network)
+    rows = _trending_cache.get(network, (0, []))[1]
+    return {r["symbol"].upper(): r["volume_24h_usdc"] for r in rows}
+
+
+def _refresh_trending(network: str) -> None:
     now = time.time()
     cached = _trending_cache.get(network)
     if cached and now - cached[0] < _TRENDING_TTL:
-        return cached[1][:top]
+        return
     try:
         info = _get_info(network)
         meta, ctxs = info.spot_meta_and_asset_ctxs()
@@ -271,10 +284,8 @@ def get_trending(network: str, top: int = 20) -> List[Dict]:
             })
         rows.sort(key=lambda r: r["volume_24h_usdc"], reverse=True)
         _trending_cache[network] = (now, rows)
-        return rows[:top]
     except Exception as e:
         log.warning("trending fetch failed on %s: %s", network, e)
-        return _trending_cache.get(network, (0, []))[1][:top]
 
 
 # ------ Authenticated actions ------

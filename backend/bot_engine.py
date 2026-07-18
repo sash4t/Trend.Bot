@@ -249,10 +249,25 @@ class BotEngine:
         held_symbols = {p.symbol for p in open_positions}
         cfg_dict = cfg.model_dump()
 
+        # Optional 24h-volume liquidity filter (0 = disabled)
+        vol_map: Dict[str, float] = {}
+        min_vol = float(getattr(cfg, "min_24h_volume_usdc", 0.0) or 0.0)
+        if min_vol > 0:
+            try:
+                from hyperliquid_service import get_volume_map
+                creds = await self.db.hl_credentials.find_one({"user_id": cfg.user_id}, {"_id": 0})
+                network = (creds or {}).get("network", "mainnet")
+                vol_map = get_volume_map(network)
+            except Exception as e:
+                log.warning("volume map fetch failed: %s", e)
+
         for sym in cfg.scanned_pairs:
             if room_slots <= 0 or room_usd <= 5:
                 break
             if sym in held_symbols:
+                continue
+            # Liquidity filter: skip pairs with insufficient 24h volume
+            if min_vol > 0 and vol_map.get(sym.upper(), 0.0) < min_vol:
                 continue
             # Skip pairs recently rejected as illiquid (see _open_position ladder)
             if cfg.mode == "live" and self._in_cooldown(cfg.user_id, sym):

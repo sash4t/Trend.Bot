@@ -180,6 +180,7 @@ class BotConfigIn(BaseModel):
     atr_period: Optional[int] = None
     atr_min: Optional[float] = None
     time_exit_hours: Optional[int] = None
+    min_24h_volume_usdc: Optional[float] = None
     scanned_pairs: Optional[List[str]] = None
     mode: Optional[str] = None
 
