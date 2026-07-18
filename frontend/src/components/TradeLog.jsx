@@ -6,12 +6,12 @@ const time = (ts) => new Date(ts).toLocaleString([], { month: "short", day: "2-d
 
 export default function TradeLog({ trades }) {
   return (
-    <div data-testid={TEST_IDS.tradeLog} className="bg-[#121212] border border-[#27272A]">
+    <div data-testid={TEST_IDS.tradeLog} className="card">
       <div className="px-5 py-4 border-b border-[#27272A] flex items-center justify-between">
         <div className="font-heading text-lg">Trade Log</div>
-        <div className="text-xs text-zinc-500 font-mono uppercase tracking-widest">{trades?.length || 0} entries</div>
+        <div className="text-[10px] text-zinc-500 font-mono uppercase tracking-[0.18em]">{trades?.length || 0} entries</div>
       </div>
-      <div className="overflow-x-auto max-h-[360px] overflow-y-auto">
+      <div className="overflow-x-auto max-h-[420px] overflow-y-auto">
         <table className="w-full text-sm">
           <thead className="sticky top-0 bg-[#121212]">
             <tr className="text-zinc-500 text-xs uppercase tracking-wider">

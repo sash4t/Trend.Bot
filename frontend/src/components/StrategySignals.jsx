@@ -6,12 +6,12 @@ const fmt = (v, d = 4) => (v ?? 0).toLocaleString(undefined, { minimumFractionDi
 
 export default function StrategySignals({ signals }) {
   return (
-    <div data-testid={TEST_IDS.strategySignals} className="bg-[#121212] border border-[#27272A]">
+    <div data-testid={TEST_IDS.strategySignals} className="card">
       <div className="px-5 py-4 border-b border-[#27272A] flex items-center justify-between">
         <div className="font-heading text-lg">Signals</div>
-        <div className="text-xs text-zinc-500 font-mono uppercase tracking-widest flex items-center gap-2">
-          {signals?.[0]?.live_source && <span className="neon-text">● HL LIVE</span>}
-          EMA · RSI · MACD · ATR
+        <div className="text-[10px] text-zinc-500 font-mono uppercase tracking-[0.18em] flex items-center gap-2">
+          {signals?.[0]?.live_source && <span className="neon-text">● HL Live</span>}
+          <span>EMA · RSI · MACD</span>
         </div>
       </div>
       <div className="divide-y divide-[#27272A]/60">

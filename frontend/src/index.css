@@ -76,3 +76,33 @@ body {
 .neon-border { border: 1px solid #00F0FF; box-shadow: 0 0 0 1px rgba(0,240,255,0.15), 0 0 24px rgba(0,240,255,0.10) inset; }
 .blink { animation: blink 1.5s steps(2, start) infinite; }
 @keyframes blink { to { visibility: hidden; } }
+
+/* Live pulse dot */
+.live-dot {
+    width: 8px; height: 8px; border-radius: 999px;
+    background: #00F0FF;
+    box-shadow: 0 0 0 0 rgba(0, 240, 255, 0.7);
+    animation: livePulse 1.6s infinite;
+}
+.live-dot.paused { background: #52525B; box-shadow: none; animation: none; }
+@keyframes livePulse {
+    0%   { box-shadow: 0 0 0 0 rgba(0,240,255,0.55); }
+    70%  { box-shadow: 0 0 0 10px rgba(0,240,255,0); }
+    100% { box-shadow: 0 0 0 0 rgba(0,240,255,0); }
+}
+
+/* Card baseline & hover */
+.card {
+    background: #121212;
+    border: 1px solid #27272A;
+    transition: border-color .2s ease, box-shadow .2s ease;
+}
+.card:hover { border-color: #3F3F46; }
+.card-hl:hover { border-color: rgba(0,240,255,0.4); box-shadow: 0 0 24px -8px rgba(0,240,255,0.35); }
+
+/* Refined selection */
+::selection { background: rgba(0, 240, 255, 0.25); color: #FFFFFF; }
+
+/* Fade-in for panels */
+.fade-in { animation: fadeIn .4s ease-out both; }
+@keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }

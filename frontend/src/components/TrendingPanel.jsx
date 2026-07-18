@@ -34,14 +34,14 @@ export default function TrendingPanel({ scannedPairs, onAdded }) {
   };
 
   return (
-    <div data-testid="trending-panel" className="bg-[#121212] border border-[#27272A]">
+    <div data-testid="trending-panel" className="card">
       <div className="px-5 py-4 border-b border-[#27272A] flex items-center justify-between">
-        <div className="font-heading text-lg">Trending on Hyperliquid</div>
-        <div className="hidden sm:block text-xs text-zinc-500 font-mono uppercase tracking-widest">24H volume</div>
+        <div className="font-heading text-lg">Trending</div>
+        <div className="hidden sm:block text-[10px] text-zinc-500 font-mono uppercase tracking-[0.18em]">HL · 24H</div>
       </div>
-      <div className="max-h-[360px] overflow-y-auto">
+      <div className="max-h-[420px] overflow-y-auto">
         {loading && rows.length === 0 && (
-          <div className="px-5 py-10 text-center text-zinc-500 text-sm">Loading…</div>
+          <div className="px-5 py-10 text-center text-zinc-600 text-xs font-mono uppercase tracking-widest">— loading —</div>
         )}
         {rows.map((r) => {
           const scanned = scannedPairs?.includes(r.symbol);

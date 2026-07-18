@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import api from "@/lib/apiClient";
 import { toast } from "sonner";
-import { Wallet } from "lucide-react";
+import { Plus } from "lucide-react";
 
 export default function TopupWidget({ summary, refresh }) {
   const [amt, setAmt] = useState(100);
@@ -13,7 +13,7 @@ export default function TopupWidget({ summary, refresh }) {
     setBusy(true);
     try {
       const { data } = await api.post("/bot/topup", { amount_usdc: n });
-      toast.success(`+${n} USDC added. Allocation: ${data.allocated_usdc.toFixed(2)}`);
+      toast.success(`+${n} USDC · Allocation ${data.allocated_usdc.toFixed(2)}`);
       setAmt(100);
       refresh?.();
     } catch (e) {
@@ -22,18 +22,14 @@ export default function TopupWidget({ summary, refresh }) {
   };
 
   return (
-    <div data-testid="topup-widget" className="bg-[#121212] border border-[#27272A] p-5">
+    <div data-testid="topup-widget" className="card p-5">
       <div className="flex items-center justify-between mb-3">
         <div className="font-heading text-lg flex items-center gap-2">
-          <Wallet className="w-4 h-4 text-[#00F0FF]" /> DCA Top-up
+          <Plus className="w-4 h-4 text-[#00F0FF]" /> Top-up
         </div>
-        <div className="text-xs text-zinc-500 font-mono uppercase tracking-widest">
-          Alloc {(summary?.allocated_usdc ?? 0).toFixed(0)} USDC
+        <div className="text-[10px] text-zinc-500 font-mono uppercase tracking-[0.18em]">
+          Alloc {(summary?.allocated_usdc ?? 0).toFixed(0)}
         </div>
-      </div>
-      <div className="text-xs text-zinc-500 mb-3 leading-relaxed">
-        Add more USDC to the bot's allocation. Separate from strategy — never used to average down.
-        {summary?.mode === "paper" && " In paper mode, this also grows your simulated USDC balance."}
       </div>
       <div className="flex items-center gap-2">
         <input
@@ -48,9 +44,9 @@ export default function TopupWidget({ summary, refresh }) {
           data-testid="topup-submit-btn"
           onClick={submit}
           disabled={busy}
-          className="bg-[#00F0FF] text-black font-medium px-4 py-2 hover:bg-[#00D0DD] uppercase tracking-widest text-xs"
+          className="bg-[#00F0FF] text-black font-medium px-4 py-2 hover:bg-[#00D0DD] uppercase tracking-widest text-xs disabled:opacity-40"
         >
-          {busy ? "…" : "Top up"}
+          {busy ? "…" : "Add"}
         </button>
       </div>
     </div>

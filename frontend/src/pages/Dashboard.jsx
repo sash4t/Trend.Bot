@@ -11,6 +11,33 @@ import TopupWidget from "@/components/TopupWidget";
 import WalletBalance from "@/components/WalletBalance";
 import api from "@/lib/apiClient";
 
+function StatusStrip({ summary }) {
+  const mode = summary?.mode?.toUpperCase() || "PAPER";
+  const running = !!summary?.running;
+  const openCount = summary?.holdings?.length ?? 0;
+  const maxConcurrent = summary?.max_concurrent ?? 0;
+  return (
+    <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs font-mono uppercase tracking-widest text-zinc-500">
+      <div className="flex items-center gap-2">
+        <span className={`live-dot ${running ? "" : "paused"}`}></span>
+        <span className={running ? "text-white" : "text-zinc-400"}>{running ? "Running" : "Paused"}</span>
+      </div>
+      <div className="flex items-center gap-1.5">
+        <span className="text-zinc-600">Mode</span>
+        <span className={mode === "LIVE" ? "text-red-400" : "text-zinc-300"}>{mode}</span>
+      </div>
+      <div className="flex items-center gap-1.5">
+        <span className="text-zinc-600">Pulse</span>
+        <span className="text-zinc-300">5s</span>
+      </div>
+      <div className="flex items-center gap-1.5">
+        <span className="text-zinc-600">Positions</span>
+        <span className="text-zinc-300">{openCount}/{maxConcurrent || "—"}</span>
+      </div>
+    </div>
+  );
+}
+
 export default function Dashboard() {
   const [summary, setSummary] = useState(null);
   const [equity, setEquity] = useState([]);
@@ -42,45 +69,45 @@ export default function Dashboard() {
   return (
     <div className="min-h-screen bg-[#0A0A0A]">
       <Header summary={summary} refresh={load} />
-      <main className="max-w-[1500px] mx-auto p-4 md:p-6 space-y-4 md:space-y-6">
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-3">
+      <main className="max-w-[1500px] mx-auto p-4 md:p-6 space-y-5 md:space-y-6 fade-in">
+        {/* Title + status */}
+        <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-3">
           <div>
-            <h1 className="font-heading text-3xl md:text-4xl font-medium tracking-tight">Terminal</h1>
-            <p className="text-zinc-500 text-sm mt-1 font-mono uppercase tracking-widest">
-              {summary?.mode?.toUpperCase() || "PAPER"} MODE ·
-              <span className={summary?.running ? "text-[#00F0FF]" : "text-zinc-500"}>
-                {" "}{summary?.running ? "RUNNING" : "PAUSED"}
+            <div className="flex items-baseline gap-3">
+              <h1 className="font-heading text-3xl md:text-4xl font-medium tracking-tight">Terminal</h1>
+              <span className="hidden md:inline text-xs text-zinc-600 font-mono uppercase tracking-widest">
+                / {summary?.mode?.toUpperCase() || "PAPER"}
               </span>
-              {" · PULSE 5s"}
-            </p>
+            </div>
           </div>
-          <div className="text-xs text-zinc-500 font-mono">
-            Scanning: {(summary?.holdings?.length ?? 0)} open positions · Reserve {(summary?.reserve_usdc ?? 0).toLocaleString()} USDC
-          </div>
+          <StatusStrip summary={summary} />
         </div>
 
+        {/* KPIs */}
         <PnLCard summary={summary} refresh={load} />
 
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* Chart + side rail */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 md:gap-6">
           <div className="lg:col-span-2"><EquityChart points={equity} /></div>
-          <div className="space-y-6">
+          <div className="space-y-5 md:space-y-6">
             <WalletBalance variant="card" />
             <TopupWidget summary={summary} refresh={load} />
-            <StrategySignals signals={signals} />
           </div>
         </div>
 
+        {/* Open positions */}
         <HoldingsPanel summary={summary} refresh={load} />
 
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="lg:col-span-2"><TradeLog trades={trades} /></div>
+        {/* Signals + Trending */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 md:gap-6">
+          <div className="lg:col-span-2"><StrategySignals signals={signals} /></div>
           <TrendingPanel scannedPairs={cfg?.scanned_pairs || []} onAdded={load} />
         </div>
 
-        <AlertsPanel alerts={alerts} />
-
-        <div className="text-xs text-zinc-600 text-center py-4 uppercase tracking-widest font-mono">
-          Spot only · No leverage · No return promises · You control every risk parameter
+        {/* Trade log + Alerts */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 md:gap-6">
+          <div className="lg:col-span-2"><TradeLog trades={trades} /></div>
+          <AlertsPanel alerts={alerts} />
         </div>
       </main>
     </div>

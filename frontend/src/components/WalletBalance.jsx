@@ -72,19 +72,19 @@ export default function WalletBalance({ variant = "card", pollMs = 10000 }) {
   return (
     <div
       data-testid={TEST_IDS.walletBalance}
-      className="bg-[#121212] border border-[#27272A] p-5"
+      className="card p-5"
     >
       <div className="flex items-center justify-between mb-4">
         <div className="flex items-center gap-2">
           <Wallet className="w-4 h-4 neon-text" />
-          <div className="text-xs uppercase tracking-widest text-zinc-500 font-mono">
-            Live Wallet Balance
+          <div className="text-[10px] uppercase tracking-[0.18em] text-zinc-500 font-mono">
+            Live Wallet
           </div>
         </div>
         <button
           onClick={load}
           disabled={loading}
-          className="text-zinc-500 hover:text-[#00F0FF] transition-colors"
+          className="text-zinc-600 hover:text-[#00F0FF] transition-colors"
           title="Refresh"
           aria-label="Refresh wallet balance"
         >

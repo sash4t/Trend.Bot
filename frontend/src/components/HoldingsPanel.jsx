@@ -33,10 +33,10 @@ export default function HoldingsPanel({ summary, refresh }) {
   };
 
   return (
-    <div data-testid={TEST_IDS.holdingsPanel} className="bg-[#121212] border border-[#27272A]">
+    <div data-testid={TEST_IDS.holdingsPanel} className="card">
       <div className="px-5 py-4 border-b border-[#27272A] flex items-center justify-between">
         <div className="font-heading text-lg">Open Positions</div>
-        <div className="text-xs text-zinc-500 font-mono uppercase tracking-widest">
+        <div className="text-[10px] text-zinc-500 font-mono uppercase tracking-[0.18em]">
           {holdings.length} / {summary?.max_concurrent || 0}
         </div>
       </div>
