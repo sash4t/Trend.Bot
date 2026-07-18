@@ -1,0 +1,51 @@
+{
+  "summary": "Backend-only verification of the illiquid-token slippage-ladder retry + per-pair cooldown fix in BotEngine. 16 new tests added in /app/tests/test_illiquid_retry.py — all pass. Combined with the prior 15-test suite, the full /app/tests run is 31/31 green. Test-user Mongo state (positions/trade_log/alerts/hl_credentials/bot_configs) was fully cleaned before and after each test.",
+  "tested_scope": ["backend"],
+  "test_stats": {"total": 31, "passed": 31, "failed": 0, "new_tests": 16},
+  "passed_tests": [
+    "unit: _is_liquidity_error returns True for the exact APU error string 'Order could not immediately match against any resting orders. asset=10196'",
+    "unit: _is_liquidity_error is case-insensitive ('IMMEDIATELY match against RESTING ORDERS!' -> True)",
+    "unit: _is_liquidity_error matches 'no resting orders on book' (partial substring)",
+    "unit: _is_liquidity_error returns False for 'insufficient margin'",
+    "unit: _is_liquidity_error returns False for '' and None",
+    "unit: _in_cooldown returns False initially with empty map",
+    "unit: _set_cooldown then _in_cooldown returns True",
+    "unit: stale entry (monotonic - 1s) -> _in_cooldown returns False AND removes the entry from the map",
+    "unit: cooldown isolation per (user_id, symbol) tuple — other symbols/users unaffected",
+    "behavioural: _open_position live with 3x liquidity errors -> place_spot_market called 3x with slippages (0.05, 0.15, 0.30) is_buy=True size=100 coin='APU/USDC'; no position inserted; _illiquid_cooldowns[(user,'APU')] is set and in the future; ONE warning alert 'Live buy APU skipped: thin order book (tried 30% slippage). Pair cooling down for 5 min.' written",
+    "behavioural: _open_position live liquidity-liquidity-filled -> 3 calls; Position row inserted (qty=100.0, entry_price=0.001, symbol='APU', mode='live', status='open'); no cooldown set; info alert 'Opened APU @ 0.0010 — test' written",
+    "behavioural: _open_position live with 'Insufficient margin.' -> ONLY 1 call (fast-fail, no retry); no cooldown; no position; danger alert 'Live buy APU rejected: Insufficient margin.' written",
+    "behavioural: _open_position live with wallet-auth error 'User or API Wallet 0xabc does not exist.' -> 1 call; bot_configs.running flipped to False (auto-pause); exactly 2 danger alerts written (rejection + auto-pause instructions mentioning 'auto-paused'); no cooldown; no position",
+    "behavioural: _process_user with cooldown pre-populated (monotonic+3600) for (user,'APU') and forced buy signal -> place_spot_market NOT called; 0 positions inserted (cooldown gate correctly skips scan)",
+    "behavioural: _close_position live with 3x liquidity errors on sell -> 3 place_spot_market calls with is_buy=False and slippages (0.05, 0.15, 0.30); position stays status='open' in DB (no exit_price/exit_time set); danger alert 'Live sell APU rejected (...). Position kept open; will retry.' written; NO cooldown set (sells intentionally retry every pulse)",
+    "regression: _open_position in paper mode -> place_spot_market never invoked (boobytrapped to raise AssertionError); paper_states.usdc_balance decrements from 1000 to 950 (100 qty * 0.5 price); position inserted with mode='paper'; 'Opened APU' info alert written",
+    "regression (existing suite): all 6 parse_order_result tests still pass",
+    "regression (existing suite): all 9 reconcile/force-close/kill-switch endpoint tests still pass"
+  ],
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/tests/test_illiquid_retry.py",
+    "/app/test_reports/pytest/illiquid_retry.xml",
+    "/app/test_reports/pytest/all.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "bot_engine.py:352 — On the liquidity-error path _open_position returns AFTER writing the warning alert but does NOT record a trade or a position, which is correct; however the caller in _scan_for_entries decrements room_slots/room_usd/reserve unconditionally after _open_position returns (lines 280-282). Result: a rejected illiquid buy still 'burns' one slot and USDC budget for THIS pulse. It's self-healing next pulse (cooldown blocks the pair) so functionally harmless, but worth a small refactor to have _open_position return a bool and have the loop skip the accounting when it returned False.",
+    "bot_engine.py:338 — The wallet-auth branch tests `'User or API Wallet' in last_err or 'does not exist' in last_err`. The second predicate ('does not exist') is broad and could match unrelated HL errors like 'Coin does not exist'. Consider tightening to require BOTH 'API Wallet' AND 'does not exist' in the same string, or extract a dedicated `_is_wallet_auth_error` helper alongside `_is_liquidity_error`.",
+    "bot_engine.py:398-438 _close_position: on all-3-slippages liquidity reject, the position is correctly left open, but there's no exponential backoff — the very next pulse (5s later) will fire another 3-slippage ladder. For a genuinely thin book this means ~36 HL API calls per minute on a single stuck symbol. Consider adding a lightweight sell-side retry counter or a shorter (e.g., 30s) per-symbol sell cooldown to throttle.",
+    "bot_engine.py:39 LIVE_SLIPPAGE_LADDER is a class attribute so mutating it in a test would leak across tests. Not currently done, but future contributors should be aware. Consider `Tuple[float, ...]` type hint for clarity.",
+    "bot_engine.py:47 self._illiquid_cooldowns uses a tuple key but there's no maintenance step that trims already-expired keys (they're only cleaned lazily on next _in_cooldown call). For a long-running process scanning 200+ pairs this map can accumulate stale keys. Cheap fix: prune during _pulse().",
+    "bot_engine.py:363-367 — After a successful fill on the ladder we override qty and price ONLY if `parsed['filled_sz'] > 0` / `parsed['avg_px'] > 0`. If HL returned filled=True but with a zero avg_px (defensive edge case), we'd insert the position at the caller's mid price. Consider logging a warning when this happens."
+  ],
+  "updated_files": [
+    "/app/tests/test_illiquid_retry.py (new — 16 tests)"
+  ],
+  "success_rate": {"backend": "100% (31/31 total; 16/16 new)", "frontend": "not tested (per request)"},
+  "test_credentials": "Bearer trendbot_test_session_abcd1234 (user_trendbot_test) — pre-seeded; used only by the pre-existing endpoint tests. New tests operate on BotEngine directly against real MongoDB with monkeypatched hyperliquid_service.place_spot_market/resolve_spot_name/get_live_mids/get_live_candles — no real HL calls.",
+  "seed_data_creation": "Per-test: hl_credentials(main_address=0xa61c...f8a, encrypted_agent_key='fake_key'), bot_configs (mode='live' or 'paper', running=False except the wallet-auth test which sets running=True to verify auto-pause), paper_states (usdc_balance=1000). All test artifacts wiped before AND after each test. Final DB state verified clean: positions=0, trade_log=0, alerts=0, hl_credentials=0, bot_configs.mode='paper' running=False.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "New file /app/tests/test_illiquid_retry.py directly exercises BotEngine.<method> via monkeypatched hyperliquid_service functions. It does NOT hit real HL. To rerun: `cd /app/tests && python -m pytest -v`. The behavioural tests rely on `from hyperliquid_service import ...` being a LATE import inside _open_position/_close_position (which it is), so `monkeypatch.setattr(hyperliquid_service, 'place_spot_market', ...)` intercepts the call correctly. If someone refactors those imports to module-top-level, the monkeypatch target will need to change to `bot_engine.place_spot_market`.",
+  "rca_of_the_issue": "Bug: HL rejects IOC market orders on thin-book tokens (APU asset=10196) because default 5% slippage band contains no resting orders. Fix (in bot_engine.py): (1) LIVE_SLIPPAGE_LADDER=(0.05, 0.15, 0.30) — retry with progressively wider bands; (2) _is_liquidity_error classifies rejects; (3) non-liquidity errors fail fast (no retry) — good UX for insufficient margin / wallet-auth; (4) after 3 rejects on BUY, per-(user, symbol) cooldown for 300s + warning alert; (5) on SELL, same ladder but position stays open (no cooldown — bot retries next pulse); (6) _scan_for_entries skips cooldown'd symbols. Verified end-to-end via monkeypatched place_spot_market: 3-call ladder observed with correct slippages/is_buy flags, cooldown correctly gates scan, alert copy matches spec, DB state matches expected outcomes in all 5 error/success permutations."
+}

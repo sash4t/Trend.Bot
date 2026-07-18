@@ -95,17 +95,22 @@ export default function Backtest() {
                     </tr>
                   </thead>
                   <tbody>
-                    {result.trade_details.map((t, i) => (
-                      <tr key={i} className="border-t border-[#27272A]/50">
-                        <td className="px-5 py-2 text-zinc-500">{i + 1}</td>
-                        <td className="px-3 py-2 text-right text-zinc-400">{t.entry.toFixed(4)}</td>
-                        <td className="px-3 py-2 text-right text-zinc-400">{t.exit.toFixed(4)}</td>
-                        <td className="px-3 py-2 text-zinc-400">{t.reason}</td>
-                        <td className={`px-5 py-2 text-right ${t.pnl >= 0 ? "text-emerald-400" : "text-red-400"}`}>
-                          {t.pnl >= 0 ? "+" : ""}{t.pnl.toFixed(2)}
-                        </td>
-                      </tr>
-                    ))}
+                    {result.trade_details.map((t, i) => {
+                      // Trade backtest results have no server-side id; build a stable
+                      // composite key from immutable fields (entry+exit+reason+index).
+                      const key = `${t.entry}-${t.exit}-${t.reason}-${i}`;
+                      return (
+                        <tr key={key} className="border-t border-[#27272A]/50">
+                          <td className="px-5 py-2 text-zinc-500">{i + 1}</td>
+                          <td className="px-3 py-2 text-right text-zinc-400">{t.entry.toFixed(4)}</td>
+                          <td className="px-3 py-2 text-right text-zinc-400">{t.exit.toFixed(4)}</td>
+                          <td className="px-3 py-2 text-zinc-400">{t.reason}</td>
+                          <td className={`px-5 py-2 text-right ${t.pnl >= 0 ? "text-emerald-400" : "text-red-400"}`}>
+                            {t.pnl >= 0 ? "+" : ""}{t.pnl.toFixed(2)}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

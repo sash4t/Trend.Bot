@@ -2,6 +2,20 @@ import React from "react";
 import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from "recharts";
 import { TEST_IDS } from "@/constants/testIds";
 
+// Stable references — extracted from JSX to avoid new-object-per-render.
+const CHART_MARGIN = { top: 10, right: 10, left: 0, bottom: 0 };
+const AXIS_TICK = { fill: "#52525B", fontSize: 10, fontFamily: "JetBrains Mono" };
+const TOOLTIP_CONTENT_STYLE = {
+  background: "#121212",
+  border: "1px solid #27272A",
+  borderRadius: 0,
+  fontFamily: "JetBrains Mono",
+  fontSize: 12,
+};
+const TOOLTIP_LABEL_STYLE = { color: "#A1A1AA" };
+const Y_DOMAIN = ["auto", "auto"];
+const yTickFormatter = (v) => v.toFixed(0);
+
 export default function EquityChart({ points }) {
   const data = (points || []).map((p) => ({
     t: new Date(p.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
@@ -32,7 +46,7 @@ export default function EquityChart({ points }) {
           </div>
         ) : (
           <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={data} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
+            <AreaChart data={data} margin={CHART_MARGIN}>
               <defs>
                 <linearGradient id="cyan-gradient" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="0%" stopColor="#00F0FF" stopOpacity={0.35} />
@@ -40,11 +54,9 @@ export default function EquityChart({ points }) {
                 </linearGradient>
               </defs>
               <CartesianGrid stroke="#27272A" vertical={false} strokeDasharray="2 4" />
-              <XAxis dataKey="t" stroke="#52525B" tick={{ fill: "#52525B", fontSize: 10, fontFamily: "JetBrains Mono" }} />
-              <YAxis stroke="#52525B" tick={{ fill: "#52525B", fontSize: 10, fontFamily: "JetBrains Mono" }}
-                     domain={["auto", "auto"]} tickFormatter={(v) => v.toFixed(0)} />
-              <Tooltip contentStyle={{ background: "#121212", border: "1px solid #27272A", borderRadius: 0, fontFamily: "JetBrains Mono", fontSize: 12 }}
-                       labelStyle={{ color: "#A1A1AA" }} />
+              <XAxis dataKey="t" stroke="#52525B" tick={AXIS_TICK} />
+              <YAxis stroke="#52525B" tick={AXIS_TICK} domain={Y_DOMAIN} tickFormatter={yTickFormatter} />
+              <Tooltip contentStyle={TOOLTIP_CONTENT_STYLE} labelStyle={TOOLTIP_LABEL_STYLE} />
               <Area type="monotone" dataKey="equity" stroke="#00F0FF" strokeWidth={1.5} fill="url(#cyan-gradient)" />
             </AreaChart>
           </ResponsiveContainer>

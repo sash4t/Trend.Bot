@@ -33,10 +33,18 @@ PULSE_SECONDS = 5
 
 
 class BotEngine:
+    # Retry ladder for illiquid tokens: HL IOC market orders reject with
+    # "Order could not immediately match against any resting orders" if the
+    # book is thin. Widen slippage progressively before giving up.
+    LIVE_SLIPPAGE_LADDER = (0.05, 0.15, 0.30)
+    ILLIQUID_COOLDOWN_S = 300  # 5 minutes per (user, symbol) after 3x rejection
+
     def __init__(self, db: AsyncIOMotorDatabase):
         self.db = db
         self._task: Optional[asyncio.Task] = None
         self._stop = False
+        # (user_id, symbol) -> monotonic epoch until which we skip this pair
+        self._illiquid_cooldowns: Dict[tuple, float] = {}
 
     def start(self):
         if self._task and not self._task.done():
@@ -246,6 +254,9 @@ class BotEngine:
                 break
             if sym in held_symbols:
                 continue
+            # Skip pairs recently rejected as illiquid (see _open_position ladder)
+            if cfg.mode == "live" and self._in_cooldown(cfg.user_id, sym):
+                continue
             candles = await self._get_candles(sym, cfg)
             sig = indicators.evaluate_signal(candles, cfg_dict)
             if not sig["signal"]:
@@ -270,6 +281,28 @@ class BotEngine:
             room_usd -= pos_size_usd
             reserve -= pos_size_usd
 
+    # -------- Illiquid-pair cooldown helpers --------
+    def _in_cooldown(self, user_id: str, symbol: str) -> bool:
+        import time as _t
+        until = self._illiquid_cooldowns.get((user_id, symbol))
+        if until is None:
+            return False
+        if _t.monotonic() >= until:
+            self._illiquid_cooldowns.pop((user_id, symbol), None)
+            return False
+        return True
+
+    def _set_cooldown(self, user_id: str, symbol: str):
+        import time as _t
+        self._illiquid_cooldowns[(user_id, symbol)] = _t.monotonic() + self.ILLIQUID_COOLDOWN_S
+
+    @staticmethod
+    def _is_liquidity_error(err: str) -> bool:
+        if not err:
+            return False
+        e = err.lower()
+        return ("immediately match" in e) or ("resting orders" in e)
+
     async def _open_position(self, cfg: BotConfig, symbol: str, qty: float, price: float, stop_loss: float, take_profit: Optional[float], reason: str):
         # Paper: decrement paper cash. Live: place spot market buy.
         if cfg.mode == "live":
@@ -280,16 +313,30 @@ class BotEngine:
                     await self._write_alert(cfg.user_id, "warning", f"Live entry aborted for {symbol}: no HL credentials")
                     return
                 coin = resolve_spot_name(creds.get("network", "mainnet"), symbol) or f"{symbol}/USDC"
-                res = place_spot_market(
-                    creds["main_address"], creds["encrypted_agent_key"], creds.get("network", "mainnet"),
-                    coin, True, qty
-                )
-                parsed = parse_order_result(res)
-                if not parsed["filled"]:
-                    err = parsed.get("error") or "no fill status returned"
-                    await self._write_alert(cfg.user_id, "danger", f"Live buy {symbol} rejected: {err}")
-                    # Auto-pause bot on wallet-authorization errors to avoid API spam
-                    if err and ("User or API Wallet" in err or "does not exist" in err):
+
+                # Retry with progressively wider slippage for thin-book pairs.
+                filled = False
+                parsed = None
+                last_err = None
+                for slip in self.LIVE_SLIPPAGE_LADDER:
+                    res = place_spot_market(
+                        creds["main_address"], creds["encrypted_agent_key"],
+                        creds.get("network", "mainnet"),
+                        coin, True, qty, slippage=slip,
+                    )
+                    parsed = parse_order_result(res)
+                    if parsed["filled"]:
+                        filled = True
+                        break
+                    last_err = parsed.get("error") or "no fill status returned"
+                    # Only retry on liquidity errors; hard errors (auth, size, funds) fail fast.
+                    if not self._is_liquidity_error(last_err):
+                        break
+
+                if not filled:
+                    # Wallet-auth hard error → auto-pause bot to stop API spam.
+                    if last_err and ("User or API Wallet" in last_err or "does not exist" in last_err):
+                        await self._write_alert(cfg.user_id, "danger", f"Live buy {symbol} rejected: {last_err}")
                         await self.db.bot_configs.update_one(
                             {"user_id": cfg.user_id},
                             {"$set": {"running": False, "updated_at": utcnow().isoformat()}},
@@ -299,7 +346,20 @@ class BotEngine:
                             "Bot auto-paused: your API Wallet is not approved on Hyperliquid. "
                             "Go to https://app.hyperliquid.xyz → More → API and approve the agent wallet."
                         )
+                        return
+
+                    # Liquidity: put the pair on cooldown so we stop hammering it.
+                    if self._is_liquidity_error(last_err):
+                        self._set_cooldown(cfg.user_id, symbol)
+                        await self._write_alert(
+                            cfg.user_id, "warning",
+                            f"Live buy {symbol} skipped: thin order book (tried {int(self.LIVE_SLIPPAGE_LADDER[-1]*100)}% slippage). "
+                            f"Pair cooling down for {self.ILLIQUID_COOLDOWN_S // 60} min."
+                        )
+                    else:
+                        await self._write_alert(cfg.user_id, "danger", f"Live buy {symbol} rejected: {last_err}")
                     return
+
                 # Use the actual fill data when available so DB reflects reality
                 if parsed["filled_sz"] > 0:
                     qty = parsed["filled_sz"]
@@ -344,17 +404,29 @@ class BotEngine:
                 if creds:
                     network = creds.get("network", "mainnet")
                     coin = resolve_spot_name(network, pos.symbol) or f"{pos.symbol}/USDC"
-                    res = place_spot_market(
-                        creds["main_address"], creds["encrypted_agent_key"], network,
-                        coin, False, pos.qty
-                    )
-                    parsed = parse_order_result(res)
-                    if not parsed["filled"]:
+
+                    # Slippage ladder — sells face the same thin-book risk on rejects.
+                    filled = False
+                    parsed = None
+                    last_err = None
+                    for slip in self.LIVE_SLIPPAGE_LADDER:
+                        res = place_spot_market(
+                            creds["main_address"], creds["encrypted_agent_key"], network,
+                            coin, False, pos.qty, slippage=slip,
+                        )
+                        parsed = parse_order_result(res)
+                        if parsed["filled"]:
+                            filled = True
+                            break
+                        last_err = parsed.get("error") or "no fill"
+                        if not self._is_liquidity_error(last_err):
+                            break
+
+                    if not filled:
                         # Leave position OPEN so we retry on next pulse; do not fabricate a close.
-                        err = parsed.get("error") or "no fill"
                         await self._write_alert(
                             pos.user_id, "danger",
-                            f"Live sell {pos.symbol} rejected ({err}). Position kept open; will retry."
+                            f"Live sell {pos.symbol} rejected ({last_err}). Position kept open; will retry."
                         )
                         return
                     if parsed["avg_px"] > 0:
