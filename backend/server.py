@@ -458,64 +458,35 @@ async def reconcile_positions(body: ReconcileIn = ReconcileIn(), user: User = De
     network = creds.get("network", "mainnet")
     main_address = creds["main_address"]
 
-    balances = get_spot_balances_cached(main_address, network)
-    bal_by_coin = {}
-    for b in balances:
-        try:
-            bal_by_coin[str(b.get("coin", "")).upper()] = float(b.get("total") or 0)
-        except (TypeError, ValueError):
-            continue
-
-    open_docs = await db.positions.find(
-        {"user_id": user.user_id, "status": "open"}, {"_id": 0}
-    ).to_list(200)
-
-    ghosts = []
-    for p in open_docs:
-        sym = str(p.get("symbol", "")).upper()
-        expected_qty = float(p.get("qty") or 0)
-        actual = bal_by_coin.get(sym, 0.0)
-        if expected_qty > 0 and actual < expected_qty * 0.05:
-            ghosts.append({
-                "id": p["id"], "symbol": p["symbol"],
-                "expected_qty": expected_qty, "actual_qty": actual,
-                "entry_price": p["entry_price"],
-            })
-
-    closed = 0
-    if body.auto_close and ghosts:
-        now_iso = utcnow().isoformat()
-        for g in ghosts:
-            await db.positions.update_one(
-                {"id": g["id"]},
-                {"$set": {"status": "closed", "exit_price": g["entry_price"],
-                          "exit_time": now_iso,
-                          "exit_reason": "GHOST RECONCILED (not held on HL)",
-                          "realized_pnl_usdc": 0.0}},
-            )
-            await db.trade_log.insert_one({
-                "id": new_id("trd_"), "user_id": user.user_id,
-                "symbol": g["symbol"], "side": "SELL",
-                "qty": g["expected_qty"], "price": g["entry_price"],
-                "usdc_value": 0.0, "reason": "GHOST RECONCILED",
-                "mode": "live", "timestamp": now_iso,
-            })
-            closed += 1
-        await db.alerts.insert_one({
-            "id": new_id("alt_"), "user_id": user.user_id, "level": "warning",
-            "message": f"Reconciled {closed} ghost position(s) with Hyperliquid. "
-                       "These positions did not exist on HL and were force-closed in DB only.",
-            "timestamp": now_iso,
-        })
-
-    return {"mode": cfg.mode, "checked": len(open_docs),
-            "ghosts": ghosts, "closed": closed, "network": network}
+    from reconcile import reconcile_user
+    result = await reconcile_user(
+        db, user.user_id, main_address, network,
+        auto_close=body.auto_close, write_alert=True,
+    )
+    return {"mode": cfg.mode, **result, "network": network}
 
 
 # =============== DASHBOARD DATA ===============
 @api.get("/dashboard/summary")
 async def dashboard_summary(user: User = Depends(get_current_user)):
     cfg = await _get_or_create_config(user.user_id)
+
+    # LIVE MODE: auto-reconcile positions vs actual HL wallet on every dashboard
+    # poll so the "Open Positions" table stays in real-time sync with Hyperliquid
+    # (get_spot_balances_cached has a 4s TTL — safe to call every request).
+    if cfg.mode == "live":
+        creds = await db.hl_credentials.find_one({"user_id": user.user_id}, {"_id": 0})
+        if creds:
+            try:
+                from reconcile import reconcile_user
+                await reconcile_user(
+                    db, user.user_id,
+                    creds["main_address"], creds.get("network", "mainnet"),
+                    auto_close=True, write_alert=True,
+                )
+            except Exception as e:
+                log.warning("dashboard auto-reconcile failed: %s", e)
+
     open_docs = await db.positions.find({"user_id": user.user_id, "status": "open"}, {"_id": 0}).to_list(200)
     # Use live HL mids for open positions when in live mode
     syms = list(set([p["symbol"] for p in open_docs] + cfg.scanned_pairs[:5]))

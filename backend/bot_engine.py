@@ -92,9 +92,30 @@ class BotEngine:
                 cfg_obj = BotConfig(**{k: v for k, v in c.items() if k != "_resolved_pairs"})
                 if c.get("_resolved_pairs"):
                     cfg_obj.scanned_pairs = c["_resolved_pairs"]
+                # LIVE MODE: reconcile DB open positions with actual HL wallet each pulse.
+                # This keeps the Dashboard "Open Positions" list in real-time sync with HL,
+                # auto-force-closing any position that disappeared (manual sell on HL UI,
+                # rejected fill that never actually opened, etc.). Silent no-op when all match.
+                if cfg_obj.mode == "live":
+                    await self._auto_reconcile(cfg_obj.user_id)
                 await self._process_user(cfg_obj)
             except Exception as e:
                 log.exception("Process user failed: %s", e)
+
+    async def _auto_reconcile(self, user_id: str):
+        """Silent per-pulse reconcile against HL wallet — see reconcile.reconcile_user."""
+        try:
+            creds = await self.db.hl_credentials.find_one({"user_id": user_id}, {"_id": 0})
+            if not creds:
+                return
+            from reconcile import reconcile_user
+            await reconcile_user(
+                self.db, user_id,
+                creds["main_address"], creds.get("network", "mainnet"),
+                auto_close=True, write_alert=True,
+            )
+        except Exception as e:
+            log.warning("auto-reconcile failed for %s: %s", user_id, e)
 
     async def _get_prices(self, cfg: BotConfig) -> Dict[str, float]:
         # Paper mode uses simulator; live uses HL mids (cached ~4s)

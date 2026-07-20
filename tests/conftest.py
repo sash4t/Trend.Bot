@@ -31,14 +31,39 @@ def _load_env_file(path: Path) -> dict:
 FRONTEND_ENV = _load_env_file(Path("/app/frontend/.env"))
 BACKEND_ENV = _load_env_file(Path("/app/backend/.env"))
 
-BASE_URL = (
+_EXTERNAL_URL = (
     os.environ.get("REACT_APP_BACKEND_URL")
     or FRONTEND_ENV.get("REACT_APP_BACKEND_URL")
     or ""
 ).rstrip("/")
 
-if not BASE_URL:
+if not _EXTERNAL_URL:
     raise RuntimeError("REACT_APP_BACKEND_URL not set - cannot run tests")
+
+
+def _pick_reachable_base(external: str) -> str:
+    """Prefer the external preview URL. Fall back to internal 127.0.0.1:8001
+    ONLY if the external URL is not reachable (e.g., Cloudflare edge outage in
+    the ephemeral preview). This keeps endpoint tests exercising the same code
+    path regardless of edge availability."""
+    try:
+        r = requests.get(f"{external}/api/health", timeout=6)
+        if r.status_code == 200:
+            return external
+    except requests.RequestException:
+        pass
+    # Fallback: internal supervisor-managed backend
+    try:
+        r = requests.get("http://127.0.0.1:8001/api/health", timeout=3)
+        if r.status_code == 200:
+            print(f"[conftest] External URL {external} unreachable; using internal http://127.0.0.1:8001")
+            return "http://127.0.0.1:8001"
+    except requests.RequestException:
+        pass
+    return external  # keep original; tests will fail with a clear error
+
+
+BASE_URL = _pick_reachable_base(_EXTERNAL_URL)
 
 MONGO_URL = os.environ.get("MONGO_URL") or BACKEND_ENV.get("MONGO_URL")
 DB_NAME = os.environ.get("DB_NAME") or BACKEND_ENV.get("DB_NAME")

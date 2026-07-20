@@ -310,7 +310,7 @@ def get_spot_balances(main_address: str, encrypted_agent_key: str, network: str)
 
 # ------ Public spot balances cache (no auth needed; spot_user_state is public) ------
 _balances_cache: Dict[Tuple[str, str], Tuple[float, List[Dict]]] = {}
-_BALANCES_TTL = 8  # seconds
+_BALANCES_TTL = 4  # seconds
 
 
 def get_spot_balances_cached(main_address: str, network: str) -> List[Dict]:
